@@ -53,11 +53,11 @@
     return value.replace(/[\u4e00-\u9fff]/g,c=>charMap.get(c)||c);
   };
   const foldTitle=value=>simplify(text(value).normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]+/gu,''));
-  function initials(title,term){
+  function initialsPart(title,term){
     const forms=window.OpenStreamTitleForms;
     if(!forms||!/^[a-z]{3,12}$/.test(term))return false;
     const parts=[title,...title.split(/[·:：]/)];
-    return parts.some(part=>{
+    return parts.find(part=>{
       const name=foldTitle(part);
       if(name.length!==term.length||!/^[\u4e00-\u9fff]+$/.test(name))return false;
       return [...name].every((c,i)=>forms.letters[c.charCodeAt(0)-0x4e00]===term[i]||
@@ -70,7 +70,7 @@
     if(names.includes(term))return 0;
     if(String(item.vod_sub||item.aliases||'').split(/[,，、/|；;]/).some(alias=>alias&&foldTitle(alias)===term))return 1;
     if(names.some(name=>name.includes(term)))return 2;
-    if(titles.some(title=>initials(title,term)))return 3;
+    if(titles.some(title=>initialsPart(title,term)))return 3;
     return 4;
   }
   function titleMatcher(query){
@@ -93,7 +93,10 @@
     for(const film of known){
       const tier=titleTier(film,term);
       if(tier<3)return query;
-      if(tier===3&&film.name)names.add(film.name);
+      if(tier===3&&film.name){
+        const part=initialsPart(film.name,term);
+        if(part)names.add(simplify(part.trim()));
+      }
       if(names.size>1)return query;
     }
     return names.size===1?[...names][0]:query;
@@ -104,10 +107,11 @@
     const term=query.toLowerCase();
     if(known.some(film=>titleTier(film,term)<4))return query;
     try{
-      const budget=AbortSignal.any([signal,AbortSignal.timeout(2200)]);
-      const {items}=await catalogRequest({kind:'initials',title:term},budget);
-      if(items.length===1&&allowed(items[0])&&initials(items[0].title,term))return items[0].title;
-    }catch{if(signal.aborted)throw signal.reason;}
+      // Let suggestions and Enter share the same bounded lookup. A shorter
+      // consumer timeout would fall back to raw initials while the pool warms.
+      const {items}=await catalogRequest({kind:'initials',title:term},signal);
+      if(items.length===1&&allowed(items[0])&&initialsPart(items[0].title,term))return items[0].title;
+    }catch{if(signal?.aborted)throw signal.reason;}
     return query;
   }
   const allowed = item => {
