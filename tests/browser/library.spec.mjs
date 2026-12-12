@@ -206,8 +206,22 @@ test('inline continue remains reachable in narrow touch, tablet dark and reduced
   }
  }finally{await ctx.close();}
 });
-test('failed home metadata preloads use a thirty-minute negative cache and keep history intact',async({page})=>{
+test('failed home metadata preloads back off during immediate navigation and keep history intact',async({page})=>{
  await preloadFixture(page,2);let failed=0;await page.route('**/api/catalog/tmdb?kind=detail*',route=>{failed++;return route.fulfill({status:503,json:{error:'unavailable'}});});
  await page.goto('/#home');await expect.poll(()=>failed).toBe(2);await expect.poll(()=>page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('openstream_live_posterRefresh')||'{}')).length)).toBe(2);
  await page.evaluate(()=>location.hash='history');await expect(page.locator('.history-item')).toHaveCount(2);await page.clock.install();await page.clock.fastForward(10000);expect(failed).toBe(2);expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('openstream_live_history')).length)).toBe(2);
+});
+test('an offline poster retries once on reconnect without replacing the card or polling',async({page})=>{
+ const stats=await preloadFixture(page,1);let failures=0;
+ await page.route('**/api/catalog/tmdb?kind=detail*',route=>{
+  if(!failures++)return route.fulfill({status:503,json:{}});
+  return route.fallback();
+ });
+ await page.goto('/#history');
+ await expect.poll(()=>page.evaluate(()=>!!localStorage.getItem('openstream_live_posterRefresh'))).toBe(true);
+ await page.evaluate(()=>{window.firstCard=document.querySelector('.history-item');window.dispatchEvent(new Event('online'));});
+ await expect.poll(()=>stats().details,{timeout:2500}).toBe(1);
+ await expect.poll(()=>page.locator('.history-item img').first().evaluate(i=>i.complete&&i.naturalWidth>0&&i.src.includes('prewarm-'))).toBe(true);
+ expect(await page.evaluate(()=>{window.dispatchEvent(new Event('online'));return window.firstCard===document.querySelector('.history-item');})).toBe(true);
+ expect(failures).toBe(2);
 });

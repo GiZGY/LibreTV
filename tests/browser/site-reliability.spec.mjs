@@ -74,3 +74,30 @@ test('a sync that changes history keeps currently visible discovery links workin
  });
  await link.click();await expect(page.locator('.detail-content h1')).toHaveText(item.title);
 });
+test('a stalled movie shelf does not block television, and an error remains local to its shelf',async({page})=>{
+ let unblock;
+ const gate=new Promise(r=>unblock=r);
+ await page.route('**/api/catalog/tmdb?**',async route=>{
+  if(new URL(route.request().url()).searchParams.get('type')==='电影'){
+   await gate;return route.fulfill({status:503,json:{}});
+  }
+  return route.fulfill({json:{items:[{...item,id:'tv:112',title:'剧集独立到达',type_name:'电视剧'}]}});
+ });
+ await page.goto('/#home');
+ try{await expect(page.locator('#live-tv')).toContainText('剧集独立到达',{timeout:2000});}finally{unblock();}
+ await expect(page.locator('#home-recommendations')).toContainText('重试');
+ await expect(page.locator('#live-tv')).toContainText('剧集独立到达');
+});
+test('genre data is requested only after intent and shared with a click',async({page})=>{
+ const genres=[];
+ await page.route('**/api/catalog/tmdb?**',route=>{
+  const p=new URL(route.request().url()).searchParams;
+  if(p.get('kind')==='home'&&p.get('genre')!=='全部')genres.push(p.get('genre'));
+  return route.fulfill({json:{items:[]}});
+ });
+ await page.goto('/#home');await expect(page.locator('[data-live-home-genre="剧情"]')).toBeVisible();
+ await page.clock.install();await page.clock.fastForward(4500);expect(genres).toEqual([]);
+ const tab=page.locator('[data-live-home-genre="悬疑"]');await tab.focus();await page.clock.fastForward(300);
+ await expect.poll(()=>genres).toEqual(['悬疑']);await tab.click();
+ await expect(tab).toHaveAttribute('aria-pressed','true');expect(genres).toEqual(['悬疑']);
+});

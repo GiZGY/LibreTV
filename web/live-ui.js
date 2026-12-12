@@ -12,12 +12,14 @@
   }
   document.addEventListener('scroll',event=>{const shelf=event.target;if(shelf.dataset?.shelfKey)shelfPositions.set(shelf.dataset.shelfKey,shelf.scrollLeft);},true);
   const homeGenreTasks=new Map();
+  let homeRouteSignal;
   async function loadHomeGenre(genre){
     const key=new Date().toISOString().slice(0,10)+':'+genre;
     if(!homeGenreTasks.has(key)){
-      const task=data.homeShelf('电影',genre)
-        .then(result=>({items:result.items.map(item=>register(item,true))}))
-        .finally(()=>homeGenreTasks.delete(key));
+      const signal=homeRouteSignal;
+      const task=data.homeShelf('电影',genre,signal)
+        .then(result=>({items:signal?.aborted?[]:result.items.map(item=>register(item,true))}))
+        .finally(()=>{if(homeGenreTasks.get(key)===task)homeGenreTasks.delete(key);});
       homeGenreTasks.set(key,task);
     }
     return homeGenreTasks.get(key);
@@ -25,15 +27,21 @@
   function prefetchHomeGenres(signal){
     const connection=navigator.connection;
     if(connection?.saveData||/^(slow-2g|2g)$/.test(connection?.effectiveType||''))return;
-    const run=async()=>{
-      for(const genre of ['科幻','悬疑','剧情','历史']){
-        if(signal.aborted||!['','#home'].includes(location.hash))return;
-        try{await loadHomeGenre(genre);}catch{return;}
-        await new Promise(resolve=>setTimeout(resolve,350));
-      }
+    let timer;
+    const cancel=()=>clearTimeout(timer);
+    const intend=event=>{
+      cancel();
+      const genre=event.target.closest?.('[data-live-home-genre]')?.dataset.liveHomeGenre;
+      if(!genre||genre==='全部'||genre===homeGenre||event.pointerType==='touch')return;
+      timer=setTimeout(async()=>{
+        if(signal.aborted||document.hidden||genre===homeGenre||!['','#home'].includes(location.hash))return;
+        try{await loadHomeGenre(genre);}catch{/* A click can retry a failed prefetch. */}
+      },180);
     };
-    if(window.requestIdleCallback)window.requestIdleCallback(run,{timeout:2000});
-    else setTimeout(run,1000);
+    const tabs=document.querySelector('#main .filter-tabs');
+    for(const name of ['pointerover','focusin'])tabs?.addEventListener(name,intend,{signal});
+    for(const name of ['pointerout','focusout','click'])tabs?.addEventListener(name,cancel,{signal});
+    signal.addEventListener('abort',cancel,{once:true});
   }
   const discoveryLastSuccess=new Map();
   let lastDiscoveryView=null;
@@ -64,16 +72,18 @@
     if(!missing&&!failed)return;
     const pending=savedPosterTasks.get(f.id);
     if(pending&&!pending.signal.aborted)return pending.promise;
-    if(Date.now()-(load('posterRefresh',{})[f.id]||0)<posterTTL)return;
+    const stamp=load('posterRefresh',{})[f.id];
+    if(Date.now()-(stamp?.at||Number(stamp)||0)<(stamp?.kind==='error'?30000:posterTTL))return;
     const task={signal};
     task.promise=(async()=>{
+      let kind='missing';
       try{
         const match=f.catalogProvider==='tmdb'&&f.catalogId?{id:f.catalogId}:await data.lookupTMDB(f,signal);
         const item=match?(match.cover?match:await data.detailTMDB(match.id,signal)):null;
         if(signal.aborted)return;
-        if(item&&data.safeURL(item.cover)){f.cover=data.safeURL(item.cover);f.art=data.image(f.cover);f.catalogProvider='tmdb';f.catalogId=match.id;persist();}
-      }catch{if(signal.aborted)return;}
-      if(!signal.aborted){const latest=load('posterRefresh',{});latest[f.id]=Date.now();save('posterRefresh',latest);}
+        if(item&&data.safeURL(item.cover)){kind='found';f.cover=data.safeURL(item.cover);f.art=data.image(f.cover);f.catalogProvider='tmdb';f.catalogId=match.id;persist();}
+      }catch(error){if(signal.aborted)return;if(error.status!==404)kind='error';}
+      if(!signal.aborted){const latest=load('posterRefresh',{});latest[f.id]={at:Date.now(),kind};save('posterRefresh',latest);}
     })().finally(()=>{if(savedPosterTasks.get(f.id)===task)savedPosterTasks.delete(f.id);});
     savedPosterTasks.set(f.id,task);return task.promise;
   }
@@ -95,6 +105,16 @@
       }
     },{rootMargin:'200px'});
     for(const host of hosts)observer.observe(host);
+    window.addEventListener('online',()=>{
+      const stamps=load('posterRefresh',{});
+      let changed=false;
+      for(const host of hosts){
+        const id=host.dataset.watchlistId||host.querySelector('[data-action="resume-history"]')?.dataset.id;
+        if(stamps[id]?.kind!=='error'||!host.isConnected)continue;
+        delete stamps[id];changed=true;observer.observe(host);
+      }
+      if(changed)save('posterRefresh',stamps);
+    },{once:true,signal});
     const onError=event=>{const host=event.target.closest?.('.watchlist-item,.history-item');if(host)observer.observe(host);};
     document.addEventListener('error',onError,true);
     signal.addEventListener('abort',()=>{observer.disconnect();document.removeEventListener('error',onError,true);},{once:true});
@@ -106,8 +126,8 @@
     // Use the same responsive candidate as the destination; do not fetch a second full-size cover.
     const template=document.createElement('template');template.innerHTML='<img '+posterAttributes(f,sizes)+'>';
     const image=new Image();image.decoding='async';image.fetchPriority='low';image.referrerPolicy='no-referrer';
-    await new Promise(resolve=>{
-      const finish=()=>{clearTimeout(timer);signal.removeEventListener('abort',abort);image.onload=image.onerror=null;resolve();};
+    const loaded=await new Promise(resolve=>{
+      const finish=event=>{clearTimeout(timer);signal.removeEventListener('abort',abort);image.onload=image.onerror=null;resolve(event?.type==='load');};
       const abort=()=>{finish();image.removeAttribute('srcset');image.removeAttribute('src');};
       const timer=setTimeout(abort,8000);
       image.onload=image.onerror=finish;signal.addEventListener('abort',abort,{once:true});
@@ -116,7 +136,7 @@
       if(template.content.firstElementChild.hasAttribute('srcset'))image.srcset=template.content.firstElementChild.getAttribute('srcset');
       image.src=template.content.firstElementChild.getAttribute('src');
     });
-    if(!signal.aborted){warmedPosters.set(key,Date.now());while(warmedPosters.size>48)warmedPosters.delete(warmedPosters.keys().next().value);}
+    if(loaded&&!signal.aborted){warmedPosters.set(key,Date.now());while(warmedPosters.size>48)warmedPosters.delete(warmedPosters.keys().next().value);}
   }
   function prewarmSavedPosters(signal){
     const connection=navigator.connection;
@@ -145,7 +165,7 @@
     if(f.catalogProvider==='tmdb'&&catalogIdentity.test(f.catalogId)&&identity('tmdb:'+f.catalogId)===f.id)return f.catalogId;
     // A source result may describe a particular season or cut. Never replace it by the parent series.
     const title=f.linkTitle||f.name;
-    if(!/^film-[a-z0-9]+$/.test(f.id)||!title||title.length>120||/[<>:\u0000-\u001f]\/\/|https?:|[\u0000-\u001f]/i.test(title))return '';
+    if(!/^film-[a-z0-9]+$/.test(f.id)||!title||title.length>120||/[<>\u0000-\u001f]|:\/\/|https?:/i.test(title))return '';
     return 'work/'+encodeURIComponent(title)+'/'+(String(f.year||'').match(/^\d{4}$/)?.[0]||'-');
   }
   function detailLink(f){
@@ -246,19 +266,38 @@
   const featuredFilms=()=>homeItems.filter(f=>Number(f.rating)>=7).slice(0,8);
   const homeRecommendations=()=>{const ids=new Set(featuredFilms().map(f=>f.id));return homeItems.filter(f=>Number(f.rating)>=6.5&&!ids.has(f.id)).slice(0,20);};
   async function fetchHome(signal, token) {
-    const {items:list}=await data.homeShelf('电影','全部',signal);
-    if(token!==generation||signal.aborted)return;
-    homeItems=list.map(item=>register(item,true));
-    const featured=featuredFilms(), rest=homeRecommendations();
-    // The featured strip and the recommendation grid use disjoint lists.
-    window.OpenStreamLibrary?.notifyResume();$('#main').innerHTML=`<div id="hero-slot">${heroMarkup(featured)}</div><div class="section-head"><h2>推荐影片</h2><a class="text-button" href="#discover">发现更多 ${icon('arrow')}</a></div><div class="filter-tabs">${['全部','科幻','悬疑','剧情','历史'].map(genre=>`<button class="chip ${homeGenre===genre?'selected':''}" data-live-home-genre="${genre}" aria-pressed="${homeGenre===genre}">${genre}</button>`).join('')}</div><div id="home-recommendations">${homeGenre==='全部'?grid(rest):status('正在加载影片…',false)}</div><div class="section-head"><h2>热门剧集</h2></div><div id="live-tv">${status('正在加载剧集…',false)}</div>`;
-    setupHeroRibbon();
-    if(homeGenre!=='全部')await updateHomeGenre(homeGenre);
-    try {
-      const {items:tv}=await data.homeShelf('电视剧','全部',signal);
-      if(token===generation)$('#live-tv').innerHTML=grid(tv.map(item=>{const f=register(item,true);f.type='电视剧';return f;}));
-    } catch(error) {if(token===generation)$('#live-tv').innerHTML=status(error.message);}
-    if(token===generation&&!signal.aborted){restoreShelves();prewarmSavedPosters(signal);prefetchHomeGenres(signal);}
+    homeItems=[];homeGenreTasks.clear();homeRouteSignal=signal;
+    const current=()=>token===generation&&!signal.aborted;
+    $('#main').innerHTML=`<div id="hero-slot"></div><div class="section-head"><h2>推荐影片</h2><a class="text-button" href="#discover">发现更多 ${icon('arrow')}</a></div><div class="filter-tabs" hidden>${['全部','科幻','悬疑','剧情','历史'].map(genre=>`<button class="chip ${homeGenre===genre?'selected':''}" data-live-home-genre="${genre}" aria-pressed="${homeGenre===genre}">${genre}</button>`).join('')}</div><div id="home-recommendations">${status('正在加载影片…',false)}</div><div class="section-head"><h2>热门剧集</h2></div><div id="live-tv">${status('正在加载剧集…',false)}</div>`;
+    const movies=async()=>{
+      try{
+        const {items:list}=await data.homeShelf('电影','全部',signal);
+        if(!current())return;
+        homeItems=list.map(item=>register(item,true));
+        const featured=featuredFilms(),rest=homeRecommendations();
+        $('#hero-slot').innerHTML=heroMarkup(featured);
+        setupHeroRibbon();
+        $('#main .filter-tabs').hidden=false;
+        prefetchHomeGenres(signal);
+        if(homeGenre==='全部')$('#home-recommendations').innerHTML=grid(rest);
+        else await updateHomeGenre(homeGenre);
+        if(current())restoreShelves();
+      }catch(error){if(current())$('#home-recommendations').innerHTML=status(error.message);}
+    };
+    const series=async()=>{
+      try{
+        const {items:tv}=await data.homeShelf('电视剧','全部',signal);
+        if(!current())return;
+        $('#live-tv').innerHTML=grid(tv.map(item=>{const f=register(item,true);f.type='电视剧';return f;}));
+        restoreShelves();
+      }catch(error){if(current())$('#live-tv').innerHTML=status(error.message);}
+    };
+    let warmed=false;
+    const warm=()=>{if(current()&&!warmed){warmed=true;prewarmSavedPosters(signal);}};
+    const fallback=setTimeout(warm,2000);
+    signal.addEventListener('abort',()=>clearTimeout(fallback),{once:true});
+    await Promise.all([movies(),series()]);
+    clearTimeout(fallback);warm();
   }
   async function updateHomeGenre(genre) {
     const priorGenre=homeGenre,oldShelf=document.querySelector('#home-recommendations > .poster-grid');
@@ -369,6 +408,7 @@
         if(raw){const matches=[...itemsById.values()].filter(f=>!claimed.has(f.id)&&f.searchSources?.some(key=>sources.includes(key))&&(!year||!f.year||String(f.year)===year)&&(!season||!f.searchSeason||f.searchSeason===season)&&f.searchVersion===version);if(matches.length===1)stableId=matches[0].id;}
         const f=raw?register(item,false,stableId):item;claimed.add(f.id);visible.add(f.id);if(raw){f.searchSources=sources;f.searchSeason=season;f.searchVersion=version;f.searchVersionLabel=OpenStreamResultAggregator.getVersionLabel?.(item)||'';f.sourceCount=item.source_count||item.source_lines?.length||1;}if(!f.certification)f.certification=window.OpenStreamSearchCertificates.peek(f);itemsById.set(f.id,f);
         let node=nodes.get(f.id);if(!node){const template=document.createElement('template');template.innerHTML=card(f);node=template.content.firstElementChild;if(!node){itemsById.delete(f.id);visible.delete(f.id);continue;}node.dataset.film=f.id;const badge=document.createElement('p');badge.className='search-version-note';badge.textContent=[f.searchSeason?'第 '+f.searchSeason+' 季':'',f.searchVersionLabel||'',f.sourceCount+' 个来源'].filter(Boolean).join(' · ');node.querySelector('a').append(badge);nodes.set(f.id,node);host.append(node);}else{const meta=node.querySelector('.poster-meta'),html=posterMeta(f);if(node._posterMeta!==html){meta.innerHTML=html;node._posterMeta=html;}const badge=node.querySelector('.search-version-note');if(badge)badge.textContent=[f.searchSeason?'第 '+f.searchSeason+' 季':'',f.searchVersionLabel||'',f.sourceCount+' 个来源'].filter(Boolean).join(' · ');}
+        node.querySelector('a[href^="#detail/"]')?.setAttribute('href',detailLink(f));
         // A later source can supply the real cover while this card stays mounted.
         if(node._posterArt==='assets/poster-unavailable.svg'&&node._posterArt!==img(f)){
           const template=document.createElement('template');template.innerHTML='<img '+posterAttributes(f)+'>';
