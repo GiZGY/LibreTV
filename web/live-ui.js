@@ -734,7 +734,7 @@
         const resolveStarted=performance.now();
         const retainedPlayer=activePlayback?.filmId===film.id&&document.querySelector('#watch-player');
         if(!retainedPlayer)$('#main').innerHTML=status('正在获取播放线路…',false);
-        metric?.segment('source');await resolveFilm(film,signal);if(token!==generation)return;metric?.segment('render');
+        metric?.segment('source');await Promise.all([resolveFilm(film,signal),window.OpenStreamFeatures?.ensure('player')]);if(token!==generation)return;metric?.segment('render');
         const sourceMs=performance.now()-resolveStarted,continuation=window.LivePlayback?.applyContinuation(film);if(continuation?.finished){metric?.cancel('cancelled');return;}
         const restoredEpisode=!episodeState[film.id]&&historyMetadata[film.id];
         if(restoredEpisode)episodeState[film.id]={season:restoredEpisode.season||1,episode:Math.max(1,Math.min(film.episodes,restoredEpisode.episode||1))};
@@ -971,5 +971,5 @@
     try{await resolveFilm(copy,controller.signal,true);f.episodes=copy.episodes;f.linesCheckedAt=copy.linesCheckedAt;persist();return copy.episodes;}finally{clearTimeout(timer);}
   }};
   migrateHistory();
-  render();
+  if(window.OpenStreamFeatures)window.OpenStreamFeatures.ready.then(()=>render());else render();
 })();

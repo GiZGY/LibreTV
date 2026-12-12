@@ -101,3 +101,27 @@ test('genre data is requested only after intent and shared with a click',async({
  await expect.poll(()=>genres).toEqual(['悬疑']);await tab.click();
  await expect(tab).toHaveAttribute('aria-pressed','true');expect(genres).toEqual(['悬疑']);
 });
+test('unpaired homepage defers extras and an old tab recovers a missing backup chunk exactly once',async({page})=>{
+ await setup(page);
+ let old=0,loaded=0;
+ const extras=[];
+ page.on('request',request=>{if(/\/(?:player-(?:preview|tools)|device-sync|backup-ui|ad-guard)\./.test(request.url()))extras.push(request.url());});
+ await page.route('**/static/*/backup-ui.js?*',async route=>{
+  if(route.request().url().includes('/0000000000000000/')){old++;return route.fulfill({status:404,body:''});}
+  loaded++;return route.continue();
+ });
+ await page.route('**/',async route=>{
+  const response=await route.fetch();
+  const body=(await response.text()).replace(/static\/[a-f0-9]{16}\/backup-ui.js\?v=[a-f0-9]{16}/,'static/0000000000000000/backup-ui.js?v=0000000000000000');
+  return route.fulfill({response,body});
+ });
+ await page.goto('/#home');await expect(page.locator('#hero-slot')).toBeAttached();expect(extras).toEqual([]);
+ await page.getByRole('button',{name:'偏好设置',exact:true}).click();
+ await expect(page.locator('[data-backup-export]')).toBeVisible();
+ await expect(page.locator('[data-device-sync]')).toBeVisible();
+ expect([old,loaded]).toEqual([1,1]);
+ await page.keyboard.press('Escape');await page.getByRole('button',{name:'偏好设置',exact:true}).click();
+ await expect(page.locator('[data-backup-export]')).toHaveCount(1);
+ expect([old,loaded]).toEqual([1,1]);
+ expect(extras.some(url=>url.includes('player-'))).toBe(false);
+});

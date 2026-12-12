@@ -8,8 +8,10 @@ assert.doesNotMatch(html,/compiled\/|js\/password\.js|tailwind/);
 for(const m of html.matchAll(/(?:src|href)="([^"#?]+)(?:\?[^" ]*)?"/g)){
  if(!m[1].includes('://'))await fs.access('public/'+m[1]);
 }
-const assetRoot=html.match(/src="(static\/[a-f0-9]{16})\/live-mode\.js/)[1];
-const player=await fs.readFile(`public/${assetRoot}/player-preview.js`,'utf8');
+const assets=[...html.matchAll(/static\/([a-f0-9]{16})\/((?:core\/)?[a-z0-9-]+\.(?:css|js))\?v=\1/g)];
+const paths=new Map(assets.map(([url,,name])=>[name,'public/'+url.split('?')[0]]));
+assert.equal(paths.size,assets.length);
+const player=await fs.readFile(paths.get('player-preview.js'),'utf8');
 assert.doesNotMatch(player,/volume:0,muted:true|__qa\/native-status/);
 const mainMount=player.indexOf('async function mount(');
 assert.ok(mainMount>player.indexOf('function verifyMedia('));
@@ -24,16 +26,25 @@ for(const name of ['.env.local','.env.turnstile.local','package.json','server','
 assert.ok(html.indexOf('live-mode.js')<html.indexOf('/app.js'));
 await fs.access('public/libs/artplayer.min.js');
 await fs.access('public/libs/hls.min.js');
-let sourceBytes=0,outputBytes=0;
-for(const match of html.matchAll(/<script defer src="([^?]+)\?/g)){
- const name=match[1];
- const code=await fs.readFile('public/'+name,'utf8');
- new vm.Script(code,{filename:name});
- const relative=name.slice(assetRoot.length+1);
+const {createHash}=await import('node:crypto');
+const {gzipSync}=await import('node:zlib');
+const eager=[...html.matchAll(/<script defer src="([^"]+)"/g)].map(m=>m[1]);
+let sourceBytes=0,outputBytes=0,startupBytes=0,gzipBytes=0;
+for(const [url,hash,relative] of assets){
+ const code=await fs.readFile(paths.get(relative),'utf8');
+ assert.equal(createHash('sha256').update(code).digest('hex').slice(0,16),hash,relative);
+ if(relative.endsWith('.css'))continue;
+ new vm.Script(code,{filename:relative});
+ if(eager.includes(url)){startupBytes+=Buffer.byteLength(code);gzipBytes+=gzipSync(code).length;}
  const source=relative==='core/content-kind.js'?'js/content-kind.cjs':relative.startsWith('core/')?'js/'+relative.slice(5):'web/'+relative;
  sourceBytes+=(await fs.stat(source)).size;
  outputBytes+=Buffer.byteLength(code);
 }
+for(const name of ['player-preview.js','player-tools.js','backup-ui.js','device-sync.js','core/ad-guard.js']){
+ assert.ok(paths.has(name)&&!eager.some(url=>url.includes('/'+name+'?')),name);
+}
+assert.ok(eager.length<33&&startupBytes<396099,'Homepage startup budget exceeded');
+console.log('Homepage scripts:',eager.length,'raw bytes:',startupBytes,'gzip estimate:',gzipBytes);
 assert.ok(outputBytes<sourceBytes*.9,'Production scripts must save at least 10% without changing globals');
 const config=JSON.parse(await fs.readFile('vercel.json','utf8'));
 assert.ok(config.headers.some(rule=>rule.source==='/static/(.*)'&&rule.headers.some(header=>header.value==='public, max-age=31536000, immutable')));
