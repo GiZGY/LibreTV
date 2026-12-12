@@ -10,7 +10,7 @@ const statePath=process.env.CATALOG_HEALTH_PATH||'.catalog-health.local';
 let status='unreachable',through,revision;
 try{
   const query=catalogDatabase(process.env,{intervals:true});
-  const [ready]=await query("SELECT id::text,coverage->>'through' AS through FROM catalog_revisions WHERE status='ready' AND available ORDER BY id DESC LIMIT 1");
+  const [ready]=await query("SELECT id::text,coverage->>'through' AS through FROM catalog_revisions WHERE status='ready' AND available ORDER BY catalog_revisions.id DESC LIMIT 1");
   through=ready?.through;revision=ready?.id;
   const job=await optionalJson(process.env.CATALOG_STATUS_PATH||'.catalog-refresh-status.local');
   status=freshness({through,job});

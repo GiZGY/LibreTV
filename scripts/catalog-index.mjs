@@ -52,7 +52,7 @@ try{
     console.log(JSON.stringify(await query(`SELECT r.id::text,r.status,r.coverage,r.published_at,
       r.cursor->'pages' AS scanned_pages,r.cursor->'complete' AS complete,
       (SELECT count(*)::int FROM catalog_entries e WHERE e.revision=r.id) AS entries
-      FROM catalog_revisions r ORDER BY id DESC LIMIT 5`),null,2));
+      FROM catalog_revisions r ORDER BY r.id DESC LIMIT 5`),null,2));
   }else if(command==='sync'||staged||refresh){
     const options={};for(const key of ['from','to'])if(value(key))options[key]=Number(value(key));
     if(refresh&&!intervals)await store.prune();

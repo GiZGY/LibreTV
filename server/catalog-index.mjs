@@ -32,7 +32,9 @@ export function draftIndexQuery(query){
 }
 
 function compileIndex(query,intervals,draft){
-  const normalized=catalogQuery({...query,kind:'discover',page:'1'});
+  const recent=query.sort==='最近更新';
+  const normalized=catalogQuery({...query,sort:recent?'精选':query.sort,kind:'discover',page:'1'});
+  if(recent&&(!intervals||normalized.media!=='tv'))throw fail(400,'此分类不支持按剧集更新排序');
   const page=Number(query.page??1),size=Number(query.pageSize??40);
   if(!Number.isSafeInteger(page)||page<1||page>100000||![20,40].includes(size))throw fail(400,'分页参数无效');
   const revision=query.revision?String(query.revision):null;
@@ -54,14 +56,15 @@ function compileIndex(query,intervals,draft){
   if(minimum)add('e.score>=?',Number(minimum));
   if(sort==='最新上映')clauses.push('e.votes>=20');
   if(sort==='评分最高')clauses.push('e.votes>=50');
-  const order=sort==='最新上映'?'release_date DESC':sort==='评分最高'?'score DESC NULLS LAST, votes DESC':'popularity DESC';
+  if(recent)clauses.push("e.payload->>'lastEpisodeDate' IS NOT NULL AND e.payload->>'lastEpisodeDate'<=r.coverage->>'through'");
+  const order=recent?'episode_date DESC':sort==='最新上映'?'release_date DESC':sort==='评分最高'?'score DESC NULLS LAST, votes DESC':'popularity DESC';
   values.push(size,(page-1)*size);
   return {page,size,values,text:`WITH r AS (
     SELECT id,published_at,coverage${intervals?",COALESCE((cursor->>'root')::bigint,id) AS root":''} FROM catalog_revisions
     WHERE status='${draft?'draft':'ready'}' ${intervals?'AND available':''} AND ($1::bigint IS NULL OR id=$1::bigint)
     ORDER BY id DESC LIMIT 1
   ), matched AS MATERIALIZED (
-    SELECT e.revision,e.media,e.tmdb_id,e.release_date,e.score,e.votes,e.popularity
+    SELECT e.revision,e.media,e.tmdb_id,e.release_date,e.score,e.votes,e.popularity${recent?",e.payload->>'lastEpisodeDate' AS episode_date":''}
     FROM catalog_entries e,r WHERE ${clauses.join(' AND ')}
   ) SELECT r.id::text AS revision,r.published_at,r.coverage,
     (SELECT count(*)::int FROM matched) AS total,
@@ -82,6 +85,7 @@ export function createIndexReader({query:execute=(...args)=>catalogDatabase()(..
       try{const remote=await sharedCache?.get(key);if(remote?.expires>now()){cache.set(key,remote);while(cache.size>60)cache.delete(cache.keys().next().value);return remote.value;}}catch{}
       const [row]=await execute(compiled.text,compiled.values);
       if(!row)throw fail(params.revision?410:503,params.revision?'目录已更新，请重新筛选':'影片目录正在更新，请稍后再试');
+      if(params.sort==='最近更新'&&row.coverage.episodesReady!==true)throw fail(409,'剧集更新资料尚未就绪');
       const total=Number(row.total),totalPages=Math.ceil(total/compiled.size);
       if(compiled.page>Math.max(1,totalPages))throw fail(404,'已到最后一页');
       const items=row.items.map(item=>({...item,type_name:params.type||'电影'}));

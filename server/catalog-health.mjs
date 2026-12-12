@@ -14,7 +14,7 @@ export async function verifyDelta(query,{cursor,coverage,id},bytes){
   const throughYear=Number(coverage.through.slice(0,4));
   check(coverage.to>=throughYear);
   const [base]=await query(`SELECT id::text,coverage->>'through' AS through,coalesce(cursor->>'root',id::text) AS root
-    FROM catalog_revisions WHERE status='ready' AND available ORDER BY id DESC LIMIT 1`);
+    FROM catalog_revisions WHERE status='ready' AND available ORDER BY catalog_revisions.id DESC LIMIT 1`);
   check(base&&base.id===String(cursor.base)&&base.root===String(cursor.root)&&validDate(base.through)&&base.through<=coverage.through);
   const [stats]=await query(`SELECT count(*)::int AS total,count(DISTINCT (media,tmdb_id))::int AS titles,
     count(DISTINCT (media,year)) FILTER (WHERE year BETWEEN $3 AND $4)::int AS groups,

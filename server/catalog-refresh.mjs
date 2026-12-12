@@ -3,6 +3,15 @@ const fail=(status,message)=>Object.assign(new Error(message),{status});
 const day=86400000;
 const date=value=>new Date(value).toISOString().slice(0,10);
 
+export function latestEpisodeDate(raw,through){
+  const episode=raw.last_episode_to_air,air=episode?.air_date;
+  if(!Number.isSafeInteger(episode?.season_number)||episode.season_number<1||
+     !Number.isSafeInteger(episode.episode_number)||episode.episode_number<1)return null;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(air)||air>through||air<raw.first_air_date||
+     !Number.isFinite(Date.parse(air))||date(Date.parse(air))!==air)return null;
+  return air;
+}
+
 export function refreshCursor(base,today=date(Date.now())){
   const watermark=base.coverage.through;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(watermark||'')||Date.parse(watermark)>Date.parse(today))throw fail(409,'目录更新日期无效');
@@ -20,7 +29,7 @@ export function createRefreshStore(query){
     async beginRefresh(today=date(Date.now())){
       const [draft]=await query("SELECT id::text,version,cursor,coverage FROM catalog_revisions WHERE status='draft'");
       if(draft){if(draft.cursor.mode!=='delta')throw fail(409,'首轮目录仍在导入');return draft;}
-      const [base]=await query("SELECT id::text,coverage,cursor FROM catalog_revisions WHERE status='ready' ORDER BY id DESC LIMIT 1");
+      const [base]=await query("SELECT id::text,coverage,cursor FROM catalog_revisions WHERE status='ready' ORDER BY catalog_revisions.id DESC LIMIT 1");
       if(!base)throw fail(503,'完整目录尚未发布');
       const cursor=refreshCursor(base,today);if(!cursor)return null;
       // Scores/popularity need not appear in the change feed. Refresh a daily shard.
@@ -78,7 +87,10 @@ export async function refreshBatch({store,state,request,maxRequests=100,maxMs=45
           if(item.media==='movie'&&raw.video===true)return null;
           const release=raw.release_date||raw.first_air_date;
           if(!release||release<`${CATALOG_START_YEAR}-01-01`||release>cursor.through)return null;
-          return indexEntry({...raw,genre_ids:(raw.genres||[]).map(g=>g.id),origin_country:raw.origin_country||(raw.production_countries||[]).map(c=>c.iso_3166_1)},item.media);
+          const entry=indexEntry({...raw,genre_ids:(raw.genres||[]).map(g=>g.id),origin_country:raw.origin_country||(raw.production_countries||[]).map(c=>c.iso_3166_1)},item.media);
+          const air=entry&&cursor.root&&item.media==='tv'&&latestEpisodeDate(raw,cursor.through);
+          if(air)entry.payload.lastEpisodeDate=air;
+          return entry;
         }));
         for(const result of results){
           if(result.status==='rejected')throw result.reason;
