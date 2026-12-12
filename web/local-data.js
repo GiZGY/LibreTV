@@ -62,8 +62,46 @@
   const original=new Map(Object.keys(writes).map(key=>[key,localStorage.getItem(key)]));
   try{for(const[key,value]of Object.entries(writes)){if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);}}catch{for(const[key,value]of original)try{if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);}catch{}throw Error('浏览器保存空间不足，已保留原有数据');}
  }
- function updateMemory(data){
-  applying=true;try{favorites=new Set(data.favorites);history=data.history;for(const key of Object.keys(historyMetadata))delete historyMetadata[key];Object.assign(historyMetadata,data.progress);const currentId=location.hash.split('/')[1],currentFilm=films.find(f=>f.id===currentId),existing=new Map(films.map(f=>[f.id,f]));films.splice(0,films.length,...data.films.map(f=>Object.assign(existing.get(f.id)||{},f)));if(currentFilm&&!films.some(f=>f.id===currentId))films.push(currentFilm);}finally{applying=false;}
+ function saveLibrary({saved=favorites,watching=history,progress=historyMetadata,changedId=null}){
+  const p=prefix(),writes={};
+  const membershipChanged=saved!==favorites||watching!==history;
+  if(saved!==favorites)writes[p+'favorites']=JSON.stringify([...saved]);
+  if(watching!==history)writes[p+'history']=JSON.stringify(watching);
+  if(progress!==historyMetadata)writes[p+'historyMetadataV2']=JSON.stringify(progress);
+  if(membershipChanged){
+   const required=new Set([...saved,...watching]),current=location.hash.split('/')[1];
+   if(!required.has(changedId)&&changedId)throw Error('进度未保存');
+   const records=films.filter(f=>required.has(f.id)||current===f.id);
+   for(const key of required)if(!favorites.has(key)&&!history.includes(key)&&!records.some(f=>f.id===key))throw Error('影片资料缺失');
+   writes[p+'filmRecords']=JSON.stringify(records.map(({lines,...film})=>film));
+  }
+  writeRaw(writes);
+  favorites=saved;history=watching;
+  if(progress!==historyMetadata){
+   for(const key of Object.keys(historyMetadata))if(!Object.hasOwn(progress,key))delete historyMetadata[key];
+   Object.assign(historyMetadata,progress);
+  }
+  const delta=membershipChanged?null:changedId;
+  document.dispatchEvent(new CustomEvent('openstream:data-change',{detail:{key:delta?'historyMetadataV2':'all',changedId:delta,origin:'local'}}));
+ }
+ function singleProgress(key){
+  const film=films.find(f=>f.id===key);
+  if(!film||!history.includes(key)||!historyMetadata[key])throw Error('未找到观看进度');
+  return {films:[cleanFilm(film)],favorites:favorites.has(key)?[key]:[],history:[key],progress:{[key]:cleanProgress(historyMetadata[key])},watchlist:load('watchlist',{}),skip:{}};
+ }
+ function updateMemory(data,fromSync=false){
+  applying=true;
+  try{
+   favorites=new Set(data.favorites);history=data.history;
+   for(const key of Object.keys(historyMetadata))delete historyMetadata[key];
+   Object.assign(historyMetadata,data.progress);
+   const existing=new Map(films.map(f=>[f.id,f])),next=new Map();
+   for(const f of data.films)next.set(f.id,Object.assign(existing.get(f.id)||{},f));
+   const currentId=location.hash.split('/')[1];
+   // Sync only owns library membership. Live cards are references held by lists, not imported data.
+   for(const [key,film] of existing)if((fromSync||key===currentId)&&!next.has(key))next.set(key,film);
+   films.splice(0,films.length,...next.values());
+  }finally{applying=false;}
  }
  function notifyRestored(fromSync){document.dispatchEvent(new CustomEvent('openstream:data-restored',{detail:{fromSync}}));if(!fromSync)document.dispatchEvent(new CustomEvent('openstream:data-change',{detail:{key:'all',origin:'import'}}));}
  function applyBackup(raw,{mode='merge',fromSync=false,recovery=false}={}){
@@ -74,7 +112,7 @@
   for(const f of films)if(id(f.id)&&localStorage.getItem(p+'skip_'+f.id)!==null)values['skip_'+f.id]=next.data.skip[f.id]||{intro:0,outro:0};for(const[key,value]of Object.entries(next.data.skip))values['skip_'+key]=value;
   const writes=Object.fromEntries(Object.entries(values).map(([key,value])=>[p+key,JSON.stringify(value)]));
   if(!fromSync&&!recovery){const previous=Object.fromEntries(Object.keys(writes).map(key=>[key,localStorage.getItem(key)]));writes[p+'localDataRecovery']=JSON.stringify({format:'openstream-local-recovery',version:1,values:previous});}
-  writeRaw(writes);updateMemory(next.data);notifyRestored(fromSync);return next;
+  writeRaw(writes);updateMemory(next.data,fromSync);notifyRestored(fromSync);return next;
  }
  function restore(){
   const value=load('localDataRecovery',null);if(!value)throw Error('还没有可恢复的数据');
@@ -87,5 +125,5 @@
   if(!Array.isArray(data.favorites)||!Array.isArray(data.history)||!Array.isArray(data.films)||!object(data.progress))throw Error('恢复点格式不正确');
   writeRaw(writes);updateMemory(data);notifyRestored(false);return value;
  }
- window.OpenStreamLocalData={snapshot,validateBackup,applyBackup,validate:validateBackup,apply:applyBackup,preview,restore,get applying(){return applying;},MAX_BYTES};
+ window.OpenStreamLocalData={saveLibrary,singleProgress,snapshot,validateBackup,applyBackup,validate:validateBackup,apply:applyBackup,preview,restore,get applying(){return applying;},MAX_BYTES};
 })();

@@ -140,6 +140,39 @@
     for (const c of value) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
     return 'film-' + (hash >>> 0).toString(36);
   }
+  const catalogIdentity=/^(movie|tv):[1-9]\d{0,9}$/;
+  function publicKey(f){
+    if(f.catalogProvider==='tmdb'&&catalogIdentity.test(f.catalogId)&&identity('tmdb:'+f.catalogId)===f.id)return f.catalogId;
+    // A source result may describe a particular season or cut. Never replace it by the parent series.
+    const title=f.linkTitle||f.name;
+    if(!/^film-[a-z0-9]+$/.test(f.id)||!title||title.length>120||/[<>:\u0000-\u001f]\/\/|https?:|[\u0000-\u001f]/i.test(title))return '';
+    return 'work/'+encodeURIComponent(title)+'/'+(String(f.year||'').match(/^\d{4}$/)?.[0]||'-');
+  }
+  function detailLink(f){
+    const key=publicKey(f);
+    return '#detail/'+f.id+(key?'/'+key:'');
+  }
+  window.LiveDetails={link:detailLink,portable:f=>!!publicKey(f)};
+  async function restoreDetail(id,key,signal){
+    if(!/^film-[a-z0-9]+$/.test(id)||key.length>1500)return;
+    if(catalogIdentity.test(key)){
+      if(id!==identity('tmdb:'+key))return;
+      const item=await data.detailTMDB(key,signal);
+      if(signal.aborted||item.id!==key||item.provider!=='tmdb'||!data.allowed(item))return;
+      const film=register(item,true);
+      film.type=key.startsWith('tv:')?'电视剧':item.genres?.includes('纪录片')?'纪录片':'电影';
+      return film;
+    }
+    const work=/^work\/([^/]+)\/(-|\d{4})$/.exec(key);
+    if(!work)return;
+    let title;
+    try{title=decodeURIComponent(work[1]);}catch{return;}
+    if(publicKey({id,name:title,year:work[2]})!==key)return;
+    const {results}=await searchFilms(title,signal);
+    if(signal.aborted)return;
+    const matches=results.filter(item=>data.text(item.vod_name)===title&&(work[2]==='-'||String(item.vod_year)===work[2])&&identity(OpenStreamResultAggregator.getResultKey(item))===id);
+    if(matches.length===1)return register(matches[0],false,id);
+  }
   function register(item, douban = false, stableId = null) {
     const name = data.text(item.vod_name || item.title);
     let id = douban ? identity((item.provider||'douban')+':' + item.id) : identity(OpenStreamResultAggregator.getResultKey?.(item) || name + '|' + item.vod_year + '|' + item.type_name);
@@ -161,6 +194,7 @@
       art: data.safeURL(item.cover || item.vod_pic)?data.image(item.cover || item.vod_pic):old?.art||data.image(old?.cover), seasons: 1, episodes: old?.episodes || 1,
       candidates: item.source_lines || old?.candidates || (item.source_code?[item]:[]), douban
     });
+    if(!douban)film.linkTitle=name;
     if (!old) films.push(film);
     return film;
   }
@@ -425,7 +459,7 @@
     try{return await task;}finally{if(detailTasks.get(f.id)?.task===task)detailTasks.delete(f.id);}
   }
   function refreshEpisodePicker(f){
-    if(location.hash!=='#detail/'+f.id)return;
+    if(location.hash.split('/').slice(0,2).join('/')!=='#detail/'+f.id)return;
     const old=document.querySelector('.detail-section'),markup=episodePicker(f);if(old){if(markup)old.replaceWith(document.createRange().createContextualFragment(markup));else old.remove();}else if(markup)document.querySelector('.detail-layout')?.insertAdjacentHTML('afterend',markup);
   }
   function refreshDetailText(f){
@@ -638,8 +672,20 @@
       else if(page==='discover'){activePlayback=null;await fetchDiscovery(signal,token);}
       else if(page==='search'){activePlayback=null;await fetchSearch(decodeURIComponent(encoded),signal,token);}
       else if(page==='detail'||page==='player'){
-        const film=films.find(f=>f.id===encoded);
-        if(!film||window.OpenStreamContent?.trailerItem(film)){metric?.error('record_missing');$('#main').innerHTML=status('影片记录已失效，请重新搜索。',false);return;}
+        const key=location.hash.split('/').slice(2).join('/');
+        let film=films.find(f=>f.id===encoded);
+        if(page==='detail'&&key){
+          if(film&&publicKey(film)!==key)film=null;
+          else if(!film){
+            $('#main').innerHTML=status('正在加载影片…',false);
+            film=await restoreDetail(encoded,key,signal);
+            if(signal.aborted||token!==generation)return;
+          }
+        }
+        if(!film||window.OpenStreamContent?.trailerItem(film)){
+          metric?.error('record_missing');
+          $('#main').innerHTML='<div class="empty" role="status"><p>未找到这部影片</p><button class="secondary" data-find-again>重新搜索</button></div>';return;
+        }
         if(page==='detail'){
           if(isSeries(film)&&Date.now()-(film.linesCheckedAt||0)>1800000){delete film.lines;delete film.candidates;film.candidatesComplete=false;}
           activePlayback=null;$('#main').innerHTML=detail(film);void hydrateDetail(film,signal,token);void checkAvailability(film,signal,token).then(()=>{if(!signal.aborted&&token===generation&&film.lines?.length)void addOtherLines(film,signal,token);});return;
@@ -700,13 +746,22 @@
   });
   document.addEventListener('click',async event=>{
     if(event.target.closest('[data-browse-related]')){document.querySelector('#related-films')?.scrollIntoView({behavior:document.body.classList.contains('reduce-motion')||matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});return;}
+    if(event.target.closest('[data-find-again]')){openCommand();return;}
+    if(event.target.closest('[data-copy-detail]')){
+      const f=films.find(f=>f.id===location.hash.split('/')[1]);
+      if(f&&publicKey(f)){
+        const url=location.origin+location.pathname+detailLink(f);
+        try{await navigator.clipboard.writeText(url);toast('已复制影片链接');}
+        catch{window.prompt('复制影片链接',url);}
+      }
+      return;
+    }
     const newEp=event.target.closest('[data-new-episode]');
     if(newEp){const f=films.find(f=>f.id===newEp.dataset.id);if(f)LivePlayback.queueContinuation(f.id,'target',Number(newEp.dataset.newEpisode));}
     const genre=event.target.closest('[data-live-home-genre]');if(genre){if(homeGenre!==genre.dataset.liveHomeGenre)void updateHomeGenre(genre.dataset.liveHomeGenre);return;}
     const retry=event.target.closest('[data-live-retry]');if(retry){render();return;}
     const page=event.target.closest('[data-live-page]');if(page&&!page.disabled){discoverPage+=Number(page.dataset.livePage);render();return;}
     const line=event.target.closest('[data-live-line]');if(line){window.LivePlayback?.selectLine(activePlayback,Number(line.dataset.liveLine));return;}
-    if(event.target.closest('[data-action="favorite"],[data-action="undo-favorite"]'))queueMicrotask(persist);
   });
   document.addEventListener('click',async event=>{
     if(!event.target.closest('[data-action="clear-cookies"]'))return;
@@ -793,11 +848,16 @@
       const stamp=performance.now(),previous=playEvidence.get(activePlayback),video=document.querySelector('#watch-player video');
       if(!video?.paused&&!video?.seeking&&previous&&stamp-previous.time>=500&&position>previous.position+.2&&(position-previous.position)/((stamp-previous.time)/1000)<4.5)window.OpenStreamLibrary?.availability.record(filmId,'played');
       playEvidence.set(activePlayback,{time:stamp,position});
-      const id=activePlayback.filmId;history=[id,...history.filter(value=>value!==id)].slice(0,200);
+      const id=activePlayback.filmId,watching=history[0]===id?history:[id,...history.filter(value=>value!==id)].slice(0,200);
       const season=activePlayback.season||1,completedEpisodes=new Set(historyMetadata[id]?.completedEpisodes||[]);
       if(position/duration>=.99)completedEpisodes.add(activePlayback.episodeKey||'s'+season+':e'+activePlayback.episode);
-      historyMetadata[id]={watchedAt:new Date().toISOString(),position:Math.floor(position),duration:Math.floor(duration),season,episode:activePlayback.episode,episodeKey:activePlayback.episodeKey,source:activePlayback.source,totalEpisodes:films.find(f=>f.id===id)?.episodes||1,completed:position/duration>=.99,completedEpisodes:[...completedEpisodes].slice(-1000)};
-      save('history',history);save('historyMetadataV2',historyMetadata);persist();
+      const record={watchedAt:new Date().toISOString(),position:Math.floor(position),duration:Math.floor(duration),season,episode:activePlayback.episode,episodeKey:activePlayback.episodeKey,source:activePlayback.source,totalEpisodes:films.find(f=>f.id===id)?.episodes||1,completed:position/duration>=.99,completedEpisodes:[...completedEpisodes].slice(-1000)};
+      if(window.OpenStreamLocalData){
+        try{window.OpenStreamLocalData.saveLibrary({watching,progress:{...historyMetadata,[id]:record},changedId:id});activePlayback.writeFailed=false;}
+        catch{if(!activePlayback.writeFailed)toast('进度未保存，请检查浏览器存储空间');activePlayback.writeFailed=true;}
+      }else{
+        history=watching;historyMetadata[id]=record;save('history',history);save('historyMetadataV2',historyMetadata);persist();
+      }
     },
     cancelRecovery(media){
       if(!recoveryTask||recoveryTask.media!==media)return;

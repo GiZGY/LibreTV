@@ -32,3 +32,15 @@ test('sync preserves local source poster and candidates across reload without ex
  api.applyBackup(incoming,{mode:'replace',fromSync:true});
  const saved=JSON.parse(storage.get('openstream_live_filmRecords'))[0];assert.equal(saved.art,f.art);assert.equal(saved.candidates[0].vod_id,'1');assert.equal(saved.lines,undefined);assert.equal(api.snapshot().data.films[0].art,undefined);
 });
+
+test('sync merges personal records without invalidating unrelated visible cards or persisting browsing',()=>{
+ for(const hash of ['#discover','#home','#search/example','#detail/film-a']){
+  const {api,c,storage}=fixture();c.location.hash=hash;
+  const card={id:'film-card',name:'尚未收藏',year:2026};c.films.push(card);
+  const data=plain(api.snapshot());data.data.progress['film-a'].position=45;
+  api.applyBackup(data,{mode:'replace',fromSync:true});
+  assert.equal(c.films.find(f=>f.id===card.id),card,hash);
+  assert.equal(c.historyMetadata['film-a'].position,45);
+  assert.doesNotMatch(storage.get('openstream_live_filmRecords'),/film-card/);
+ }
+});
