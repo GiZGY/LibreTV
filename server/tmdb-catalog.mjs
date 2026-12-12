@@ -78,6 +78,10 @@ export function preferredTitle(item){
 export function normalizeDetail(raw,parsed){
   if(!Number.isInteger(raw.id)||raw.id<=0||raw.adult===true)throw fail(404,'影片资料不可用');
   const item=normalizeCatalog({results:[{...raw,genre_ids:(raw.genres||[]).map(g=>g.id)}],total_pages:1,total_results:1},parsed).items[0];
+  if(parsed.media==='tv'){
+    const count=raw.number_of_episodes;
+    item.finalEpisodes=['Ended','Canceled'].includes(raw.status)&&Number.isSafeInteger(count)&&count>0&&count<=5000?count:0;
+  }
   const names=list=>list.map(person=>String(person.name||'').replace(/<[^>]*>/g,'').trim()).filter(Boolean).join(' / ');
   item.vod_director=names((raw.credits?.crew||[]).filter(person=>person.job==='Director'))||names(raw.created_by||[]);
   item.vod_actor=names((raw.credits?.cast||[]).slice(0,12));

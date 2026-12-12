@@ -524,6 +524,9 @@
       }
       const item=await data.detailTMDB(f.catalogId,signal);
       if(signal.aborted||token!==generation)return;
+      if(f.catalogId===item.id&&Number.isInteger(item.finalEpisodes)){
+        f.finalEpisodes=item.finalEpisodes;f.seriesCheckedAt=Date.now();
+      }
       Object.assign(f,FilmMetadata.merge(item,f),{name:item.title||f.name,certification:item.certification,description:data.text(item.vod_content)||'暂无简介',director:data.text(item.vod_director)||'暂无资料',cast:data.text(item.vod_actor)||'暂无资料',rating:item.rate,ratingSource:'TMDB',length:item.vod_remarks||f.length});
       window.OpenStreamSearchCertificates.remember(f,item.certification);persist();refreshDetailText(f);void updateRelated(f,signal,token);
     }catch(error){
@@ -968,7 +971,12 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden)saveVisibleProgress();});
   window.LiveLibrary={async checkUpdates(f){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000),copy={...f};delete copy.lines;delete copy.candidates;copy.candidatesComplete=false;
-    try{await resolveFilm(copy,controller.signal,true);f.episodes=copy.episodes;f.linesCheckedAt=copy.linesCheckedAt;persist();return copy.episodes;}finally{clearTimeout(timer);}
+    try{
+      await resolveFilm(copy,controller.signal,true);
+      if(controller.signal.aborted||!favorites.has(f.id)||!films.includes(f))return;
+      f.episodes=copy.episodes;f.linesCheckedAt=copy.linesCheckedAt;
+      persist();return f.episodes;
+    }finally{clearTimeout(timer);}
   }};
   migrateHistory();
   if(window.OpenStreamFeatures)window.OpenStreamFeatures.ready.then(()=>render());else render();

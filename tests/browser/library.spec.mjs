@@ -225,3 +225,21 @@ test('an offline poster retries once on reconnect without replacing the card or 
  expect(await page.evaluate(()=>{window.dispatchEvent(new Event('online'));return window.firstCard===document.querySelector('.history-item');})).toBe(true);
  expect(failures).toBe(2);
 });
+test('updates lead on entry; a caught-up series stays under watching until its finale is confirmed',async({page})=>{
+ await seed(page);await page.goto('/#about');
+ await page.evaluate(()=>{
+  LiveLibrary.checkUpdates=async f=>f.episodes;
+  films.reverse();location.hash='library';
+ });
+ const cards=page.locator('.watchlist-item');
+ await expect(cards.first()).toHaveAttribute('data-watchlist-id','film-library1');
+ await page.locator('[data-library-category=updates]').click();await expect(cards).toHaveCount(1);
+ await page.evaluate(()=>{
+  const p=historyMetadata['film-library1'];Object.assign(p,{position:120,episode:5,totalEpisodes:5,completed:true});
+ });
+ await page.locator('[data-library-category=watching]').click();await expect(cards).toHaveCount(1);
+ await expect(cards.first().locator('.watchlist-position')).toContainText('已追平');
+ await page.evaluate(()=>Object.assign(films.find(f=>f.id==='film-library1'),{finalEpisodes:5,seriesCheckedAt:Date.now()}));
+ await page.locator('[data-library-category=completed]').click();await expect(cards).toHaveCount(2);
+ await page.locator('[data-library-category=updates]').click();await expect(cards).toHaveCount(0);
+});
