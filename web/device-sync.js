@@ -94,6 +94,8 @@
  }
  async function sync(){
   if(running)return running;if(!state.enabled||!state.approved||!state.credential||!local())return;
+  // An explicit flush also consumes the pending debounce. A stale timer must not replay a failed write.
+  clearTimeout(scheduled);scheduled=null;
   const epoch=generation;
   running=(async()=>{
    if(!capture())return;

@@ -19,7 +19,14 @@
  }
  function patchProgress(f){
   const target=document.querySelector(`[data-watchlist-id="${f.id}"] .watchlist-detail`),markup=progressMarkup(f);
-  if(target&&target.innerHTML!==markup)target.innerHTML=markup;
+  if(!target||target.innerHTML===markup)return;
+  const template=document.createElement('template');template.innerHTML=markup;
+  for(const name of ['.watchlist-progress','.watchlist-actions']){
+   const old=target.querySelector(name),next=template.content.querySelector(name);
+   if(!next)old?.remove();
+   else if(!old)target.append(next);
+   else if(!old.isEqualNode(next))old.replaceWith(next);
+  }
  }
  async function refreshWatchlist(check,ids=null){
   if(typeof check!=='function')return;
