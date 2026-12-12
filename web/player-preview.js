@@ -59,6 +59,33 @@
   });
  }
  window.OpenStreamPlayerProbe={verify:verifyMedia};
+ // A completed startup seek can leave a buffered HLS decoder parked with
+ // paused=false. A single frame nudge is enough; never reload or switch lines.
+ function guardResume(video,target,current){
+  let timer,settled=false;
+  const cancel=()=>{
+   clearTimeout(timer);
+   video.removeEventListener('seeked',wait);
+   for(const name of ['pause','seeking','ended','emptied'])video.removeEventListener(name,cancel);
+  };
+  function wait(){
+   if(settled)return;
+   settled=true;
+   for(const name of ['pause','seeking','ended','emptied'])video.addEventListener(name,cancel);
+   timer=setTimeout(()=>{
+    cancel();
+    if(!current()||video.paused||video.seeking||video.ended||video.error||video.readyState<3)return;
+    const at=video.currentTime;
+    if(Math.abs(at-target)>.01||at+1>=video.duration)return;
+    const ranges=video.buffered;
+    for(let i=0;i<ranges.length;i++){
+     if(ranges.start(i)<=at&&ranges.end(i)>at+1){video.currentTime=at+.04;return;}
+    }
+   },1800);
+  }
+  video.addEventListener('seeked',wait);
+  return cancel;
+ }
  async function mount(){
   const next=document.querySelector('#watch-player');
   const currentMedia=window.LivePlayback?.current();
@@ -470,7 +497,13 @@
     const comparable=!media?.resumeDuration||Math.abs(duration-media.resumeDuration)/media.resumeDuration<=.1;
     const position=Number.isFinite(ratio)&&comparable?duration*ratio:(media?.resume||0);
     const target=Math.max(intro,Math.min(position,duration-.5));
-    if(target>0)instance.currentTime=target;
+    if(target>0){
+     if(hls&&media?.autoplay){
+      const stop=guardResume(instance.video,target,()=>!instance.isDestroy&&!document.hidden&&media===window.LivePlayback?.current()&&!window.OpenStreamPlayerTools?.sleep.blocked());
+      instance.on('destroy',stop);
+     }
+     instance.currentTime=target;
+    }
     syncRate();
     if(media?.switched)toast(comparable?'已切线 · 进度已对齐':'当前版本时长不同，已按观看时间续播');
     else if(position>0){

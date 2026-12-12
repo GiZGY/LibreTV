@@ -28,7 +28,7 @@ test('resume maps relative position once and restart clears the saved position',
  const block=source.slice(source.indexOf('   let restored=false;'),source.indexOf("   instance.on('video:timeupdate',()=>{\n    const duration"));
  const events={},messages=[],buttons=[];let saved;
  const instance={duration:1200,currentTime:0,on:(name,fn)=>events[name]=fn};
- const context=vm.createContext({instance,syncRate(){},skip:{intro:0,outro:0},media:{filmId:'a',resume:100,resumeRatio:.5,switched:true},load:()=>1,toast:s=>messages.push(s),playbackTime:String,document:{createElement:()=>{const b={};buttons.push(b);return b;},querySelector:()=>({append(){}})},window:{LivePlayback:{progress:(...args)=>saved=args}},clearTimeout(){},setTimeout(){return 1;},toastTimer:null});
+ const context=vm.createContext({instance,hls:null,syncRate(){},skip:{intro:0,outro:0},media:{filmId:'a',resume:100,resumeRatio:.5,switched:true},load:()=>1,toast:s=>messages.push(s),playbackTime:String,document:{createElement:()=>{const b={};buttons.push(b);return b;},querySelector:()=>({append(){}})},window:{LivePlayback:{progress:(...args)=>saved=args}},clearTimeout(){},setTimeout(){return 1;},toastTimer:null});
  vm.runInContext(block,context);events['video:loadedmetadata']();
  assert.equal(instance.currentTime,600);
  instance.currentTime=650;events['video:durationchange']();assert.equal(instance.currentTime,650);
@@ -37,4 +37,24 @@ test('resume maps relative position once and restart clears the saved position',
  vm.runInContext('restored=false;',context);
  events['video:loadedmetadata']();assert.equal(instance.currentTime,100);
  buttons[0].onclick();assert.equal(instance.currentTime,0);assert.equal(saved[0],0);
+});
+
+test('a stalled initial seek gets one buffered frame correction, never on pause, movement or a stale session',()=>{
+ const source=read('player-preview.js');
+ for(const cause of ['stalled','advanced','pause','paused','seeking','ended','empty','disposed','stale','short']){
+  let task,valid=true;
+  const ctx=vm.createContext({setTimeout:fn=>(task=fn),clearTimeout:()=>{task=null;}});
+  vm.runInContext(source.slice(source.indexOf(' function guardResume('),source.indexOf(' async function mount(')),ctx);
+  const video=Object.assign(new EventTarget(),{currentTime:3,duration:70,readyState:4,buffered:{length:1,start:()=>1,end:()=>cause==='short'?3.2:12}});
+  const stop=ctx.guardResume(video,3,()=>valid);
+  video.dispatchEvent(new Event('seeking'));video.dispatchEvent(new Event('seeked'));
+  if(cause==='stale')valid=false;
+  if(cause==='advanced')video.currentTime=4;
+  if(cause==='paused')video.paused=true;
+  if(cause==='disposed')stop();
+  if(['pause','seeking','ended','empty'].includes(cause))video.dispatchEvent(new Event(cause==='empty'?'emptied':cause));
+  task?.();video.dispatchEvent(new Event('seeked'));
+  assert.equal(task,null);
+  assert.equal(video.currentTime,cause==='stalled'?3.04:cause==='advanced'?4:3,cause);
+ }
 });
