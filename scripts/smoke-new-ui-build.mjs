@@ -36,6 +36,12 @@ for(const [url,hash,relative] of assets){
  if(relative.endsWith('.css'))continue;
  new vm.Script(code,{filename:relative});
  if(eager.includes(url)){startupBytes+=Buffer.byteLength(code);gzipBytes+=gzipSync(code).length;}
+ if(relative==='title-forms.js'){
+  const ctx={window:{}};vm.runInNewContext(code,ctx);
+  assert.equal(ctx.window.OpenStreamTitleForms.letters.length,0xa000-0x4e00);
+  assert.ok(!eager.includes(url)&&Buffer.byteLength(code)<55000);
+  continue;
+ }
  const source=relative==='core/content-kind.js'?'js/content-kind.cjs':relative.startsWith('core/')?'js/'+relative.slice(5):'web/'+relative;
  sourceBytes+=(await fs.stat(source)).size;
  outputBytes+=Buffer.byteLength(code);

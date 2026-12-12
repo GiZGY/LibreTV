@@ -194,10 +194,15 @@ function cancelSuggestions(){
 function renderCommand() {
   cancelSuggestions();
   const query=commandInput.value.trim(),term=query.toLowerCase();
-  const matches=window.LiveData?.titleMatcher(query)||(f=>[f.name,f.en].some(value=>String(value||'').toLowerCase().includes(term)));
-  const local=query?films.filter(f=>!window.OpenStreamContent?.trailerItem(f)&&matches(f))
-    .sort((a,b)=>Number(b.name.toLowerCase()===term)-Number(a.name.toLowerCase()===term))
-    .slice(0,6).map(f=>({label:f.name,film:f,meta:[f.year,f.genre].filter(Boolean).join(' · ')})):recentQueries.map(label=>({label}));
+  const matches=()=>window.LiveData?.titleMatcher(query)||(f=>[f.name,f.en].some(value=>String(value||'').toLowerCase().includes(term)));
+  const compare=()=>window.LiveData?.compareTitles?.(query)||((a,b)=>Number(b.name.toLowerCase()===term)-Number(a.name.toLowerCase()===term));
+  const localItems=()=>{
+    if(!query)return recentQueries.map(label=>({label}));
+    const match=matches();
+    return films.filter(f=>!window.OpenStreamContent?.trailerItem(f)&&match(f)).sort(compare()).slice(0,6)
+      .map(f=>({label:f.name,film:f,meta:[f.year,f.genre].filter(Boolean).join(' · ')}));
+  };
+  const local=localItems();
   commandIndex=-1;
   commandInput.removeAttribute('aria-activedescendant');
   function paint(items){
@@ -212,18 +217,31 @@ function renderCommand() {
   paint(local);
   if(!window.LiveData?.suggestTitles||composingQuery||query.length<2||query.length>120)return;
   const controller=suggestionRequest=new AbortController();
+  const current=()=>!controller.signal.aborted&&command.open&&commandInput.value.trim()===query&&commandIndex<0&&document.activeElement===commandInput;
+  function status(message){
+    const hint=document.createElement('p');hint.className='command-empty';hint.setAttribute('role','status');hint.textContent=message;
+    $('#command-results').append(hint);
+  }
+  if(!local.length)status('正在查找…');
   suggestionTimer=setTimeout(async()=>{
     try{
-      const titles=await window.LiveData.suggestTitles(query,controller.signal,!local.length);
-      if(controller.signal.aborted||!command.open||commandInput.value.trim()!==query||commandIndex>=0||document.activeElement!==commandInput)return;
-      const items=[...local],key=(name,year,type)=>JSON.stringify([name,String(year||''),type]),seen=new Set(local.map(i=>key(i.label,i.film.year,i.film.type)));
+      await window.OpenStreamFeatures?.ensure('titles').catch(()=>{});
+      if(!current())return;
+      const items=localItems();
+      if(items.length&&!local.length)paint(items);
+      const resolved=window.LiveData.sourceTitle?.(query,films)||query;
+      const titles=await window.LiveData.suggestTitles(resolved,controller.signal,!items.length);
+      if(!current())return;
+      const key=(name,year,type)=>JSON.stringify([name,String(year||''),type]),seen=new Set(items.map(i=>key(i.label,i.film.year,i.film.type)));
       for(const t of titles){
         const k=key(t.title,t.year,t.type_name);if(seen.has(k))continue;seen.add(k);
         items.push({label:t.title,meta:[t.year,t.type_name].filter(Boolean).join(' · '),suggestion:t});
       }
-      items.sort((a,b)=>Number(b.label.toLowerCase()===term)-Number(a.label.toLowerCase()===term));
+      const rank=compare();
+      items.sort((a,b)=>rank(a.film||a.suggestion,b.film||b.suggestion));
       paint(items.slice(0,6));
-    }catch{/* Full source search remains available without the catalogue. */}
+      if(!items.length)status(titles.state==='failed'?'片名建议暂时不可用':titles.state==='partial'?'部分来源暂未响应':'暂无片名建议');
+    }catch{if(current()){paint(local);if(!local.length)status('片名建议暂时不可用');}}
   },350);
 }
 function selectCommand(index) {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { transform } from 'esbuild';
+import {titleForms} from './title-forms.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const output=path.join(root,'public');
 const core=['config.js','content-kind.js','proxy-auth.js','source-catalog.js','search.js','source-health.js','source-adapter.js','result-aggregator.js','streaming-search.js','ad-rules.js','ad-guard.js','native-ad-timelines.js','native-ad-evidence.js','native-ad-guard.js','native-ad-verifier.js','native-ad-transport.js','native-ad-session.js'];
@@ -21,6 +22,8 @@ for(const name of ui)await emit('web/'+name,name);
 for(const name of core)await emit('js/'+(name==='content-kind.js'?'content-kind.cjs':name),'core/'+name);
 for(const dir of ['assets','libs'])await fs.cp(path.join(root,'web',dir),path.join(output,dir),{recursive:true});
 await fs.copyFile(path.join(root,'libs/hls.min.js'),path.join(output,'libs/hls.min.js'));
+await fs.writeFile(path.join(output,'title-forms.js'),await titleForms());
+ui.push('title-forms.js');
 const asset=new Map();
 for(const name of [...ui,...core.map(n=>'core/'+n)]){
  const file=path.join(output,name),hash=crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex').slice(0,16);
@@ -31,7 +34,7 @@ for(const name of [...ui,...core.map(n=>'core/'+n)]){
 await fs.rmdir(path.join(output,'core'));
 const media=core.filter(n=>/^(native-)?ad-/.test(n));
 const scripts=['core/config.js','live-mode.js','human-access.js',...core.slice(1).filter(n=>!media.includes(n)).map(n=>'core/'+n),'app.js','local-data.js','library-tools.js','watchlist.js','film-metadata.js','live-data.js','search-certifications.js','episode-identity.js','playback-session.js','features.js','live-ui.js'];
-const groups={player:['player-tools.css',...media.map(n=>'core/'+n),'player-tools.js','player-preview.js'],sync:['device-sync.css','device-sync.js'],backup:['backup-ui.js']};
+const groups={titles:['title-forms.js'],player:['player-tools.css',...media.map(n=>'core/'+n),'player-tools.js','player-preview.js'],sync:['device-sync.css','device-sync.js'],backup:['backup-ui.js']};
 const manifest=Object.entries(groups).map(([key,list])=>'<meta name="feature-v1-'+key+'" content="'+list.map(name=>asset.get(name)).join(' ')+'">').join('');
 let html=await fs.readFile(path.join(root,'web/index.html'),'utf8');
 html=html.replace(/<script defer src="(?:app|player-preview|playback-session)\.js"><\/script>/g,'').replace(/styles\.css\?[^" ]+/g,asset.get('styles.css'));

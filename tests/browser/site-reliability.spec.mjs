@@ -125,3 +125,64 @@ test('unpaired homepage defers extras and an old tab recovers a missing backup c
  expect([old,loaded]).toEqual([1,1]);
  expect(extras.some(url=>url.includes('player-'))).toBe(false);
 });
+test('local ranking is opt-in, keeps the same pool, and clearing history removes its influence',async({page})=>{
+ await page.addInitScript(()=>{
+  const p='openstream_live_';
+  localStorage.setItem(p+'filmRecords',JSON.stringify([{id:'film-preferred',name:'看过的科幻片',type:'电影',genres:['科幻']}]));
+  localStorage.setItem(p+'history',JSON.stringify(['film-preferred']));
+  localStorage.setItem(p+'historyMetadataV2',JSON.stringify({'film-preferred':{position:200,duration:1800}}));
+ });
+ const queries=[];
+ await page.route('**/api/catalog/tmdb?**',route=>{
+  const q=new URL(route.request().url()).searchParams;queries.push(q.toString());
+  const items=q.get('type')==='电影'?[{...item,title:'剧情样本',genres:['剧情']},{...item,id:'movie:2',title:'科幻样本',genres:['科幻']}]:[];
+  return route.fulfill({json:{items}});
+ });
+ await page.goto('/#home');
+ const hero=page.locator('#hero-slot');
+ await expect(hero).toContainText('剧情样本');await expect(hero).toContainText('科幻样本');
+ const original=await hero.textContent();
+ await page.getByRole('button',{name:'偏好设置',exact:true}).click();
+ await page.getByRole('checkbox',{name:'按本机观看记录推荐'}).check();await page.keyboard.press('Escape');
+ async function visit(){
+  await page.evaluate(()=>location.hash='about');await expect(hero).toHaveCount(0);
+  await page.evaluate(()=>location.hash='home');await expect(hero).toContainText('剧情样本');
+ }
+ await visit();expect(await hero.textContent()).not.toEqual(original);
+ await page.evaluate(()=>{history.length=0;});await visit();expect(await hero.textContent()).toEqual(original);
+ expect(queries.every(q=>!decodeURIComponent(q).includes('科幻')&&!q.includes('film-preferred'))).toBe(true);
+});
+test('search suggestions and Enter agree on traditional titles and known pinyin initials',async({page})=>{
+ await page.addInitScript(()=>localStorage.setItem('openstream_live_filmRecords',JSON.stringify([{id:'film-known',name:'甄嬛传',type:'电视剧',year:'2011'}])));
+ await page.goto('/#home');
+ await page.evaluate(()=>{
+  OpenStreamStreamingSearch.runStreamingSearch=async({query,onSourceDone,onUpdate})=>{
+   window.lastQuery=query;
+   const results=[{vod_id:1,source_code:'qa',type_name:'电视剧',vod_name:'甄嬛传',vod_year:'2011'},{vod_id:2,source_code:'qa',type_name:'电视剧',vod_name:'如懿传',vod_year:'2018'}];
+   onSourceDone({status:'ready'});onUpdate({results});return {results};
+  };
+ });
+ for(const query of ['zhz','甄嬛傳']){
+  await page.locator('#search').click();const input=page.locator('#command-input');await input.fill(query);
+  await expect(page.getByRole('option',{name:/甄嬛传/}).first()).toBeVisible();
+  await input.press('Enter');await expect(page.locator('#search-progress')).toContainText(query);
+  await expect(page.locator('#live-results h3')).toHaveText(['甄嬛传']);
+  expect(await page.evaluate(()=>window.lastQuery)).toEqual('甄嬛传');
+ }
+});
+test('recent episode order appears only on covered television catalogues; movies retain their own sort',async({page})=>{
+ const seen=[];
+ await page.route('**/api/catalog/tmdb?**',route=>{
+  const q=new URL(route.request().url()).searchParams;seen.push([q.get('type'),q.get('sort')]);
+  return route.fulfill({json:{indexed:true,filtered:true,items:[item],total:1,totalPages:1,rawCount:1,coverage:{episodesReady:true}}});
+ });
+ await page.setViewportSize({width:320,height:844});await page.goto('/#discover');
+ const option=page.locator('[data-value="最近更新"]');
+ await expect(page.locator('#discovery-cards article')).toHaveCount(1);
+ await expect(option).toHaveCount(0);await page.locator('[data-filter="type"][data-value="电视剧"]').click();
+ await option.click();await expect(option).toHaveAttribute('aria-pressed','true');
+ await expect.poll(()=>seen.at(-1)).toEqual(['电视剧','最近更新']);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.locator('[data-filter="type"][data-value="电影"]').click();
+ await expect(option).toHaveCount(0);await expect(page.locator('[data-value="精选"]')).toHaveAttribute('aria-pressed','true');
+});

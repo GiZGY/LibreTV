@@ -78,3 +78,22 @@ test('search requires a title or an explicit alias, not scattered characters, pe
  assert.ok(data.titleMatcher('ＦＯＯ　Bar')({original_title:'Foo: Bar'}));
  assert.ok(!data.titleMatcher('！')({vod_name:'任意'}));
 });
+test('titles use common exact, alias, substring, then complete initials tiers with newest first inside a tier',async()=>{
+ const {titleForms}=await import('../../scripts/title-forms.mjs');
+ const ctx={...context,window:{}};
+ vm.runInNewContext(await titleForms(),ctx);
+ vm.runInNewContext(readFileSync(new URL('../live-data.js',import.meta.url),'utf8'),ctx);
+ const api=ctx.window.LiveData;
+ assert.ok(api.titleMatcher('zhz')({title:'甄嬛传'}));
+ assert.ok(api.titleMatcher('ZHZ')({title:'後宮·甄嬛傳'}));
+ assert.ok(api.titleMatcher('蜘蛛俠')({vod_name:'蜘蛛侠：纵横宇宙'}));
+ assert.ok(api.titleMatcher('zzx')({title:'蜘蛛侠'}));
+ assert.ok(!api.titleMatcher('zh')({title:'甄嬛传'}));
+ assert.ok(!api.titleMatcher('zhz')({title:'如懿传',vod_content:'甄嬛传'}));
+ assert.ok(api.titleMatcher('Spider-Man')({title:'蜘蛛侠',original_title:'Spider Man'}));
+ assert.equal(api.sourceTitle('甄嬛傳',[]),'甄嬛传');
+ assert.equal(api.sourceTitle('zhz',[{name:'甄嬛传'}]),'甄嬛传');
+ assert.equal(api.sourceTitle('zhz',[{name:'甄嬛传'},{name:'镇魂咒'}]),'zhz');
+ const films=[{name:'蜘蛛侠2',year:2026},{name:'蜘蛛侠',year:2002},{name:'蜘蛛俠',year:2017}];
+ assert.deepEqual(films.sort(api.compareTitles('蜘蛛侠')).map(i=>i.year),[2017,2002,2026]);
+});
