@@ -195,7 +195,7 @@ function renderCommand() {
   cancelSuggestions();
   const query=commandInput.value.trim(),term=query.toLowerCase();
   const matches=()=>window.LiveData?.titleMatcher(query)||(f=>[f.name,f.en].some(value=>String(value||'').toLowerCase().includes(term)));
-  const compare=()=>window.LiveData?.compareTitles?.(query)||((a,b)=>Number(b.name.toLowerCase()===term)-Number(a.name.toLowerCase()===term));
+  const compare=(title=query)=>window.LiveData?.compareTitles?.(title)||((a,b)=>Number(b.name.toLowerCase()===term)-Number(a.name.toLowerCase()===term));
   const localItems=()=>{
     if(!query)return recentQueries.map(label=>({label}));
     const match=matches();
@@ -233,12 +233,13 @@ function renderCommand() {
       if(!current())return;
       const titles=await window.LiveData.suggestTitles(resolved,controller.signal,!items.length);
       if(!current())return;
-      const key=(name,year,type)=>JSON.stringify([name,String(year||''),type]),seen=new Set(items.map(i=>key(i.label,i.film.year,i.film.type)));
+      const key=(name,year,type)=>JSON.stringify([name,String(year||''),/^(内地剧|国产剧|大陆剧|连续剧)$/.test(type)?'电视剧':type]);
+      const seen=new Set(items.map(i=>key(i.label,i.film.year,i.film.type)));
       for(const t of titles){
         const k=key(t.title,t.year,t.type_name);if(seen.has(k))continue;seen.add(k);
         items.push({label:t.title,meta:[t.year,t.type_name].filter(Boolean).join(' · '),suggestion:t});
       }
-      const rank=compare();
+      const rank=compare(resolved);
       items.sort((a,b)=>rank(a.film||a.suggestion,b.film||b.suggestion));
       paint(items.slice(0,6));
       if(!items.length)status(titles.state==='failed'?'片名建议暂时不可用':titles.state==='partial'?'部分来源暂未响应':'暂无片名建议');

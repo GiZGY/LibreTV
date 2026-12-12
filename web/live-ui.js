@@ -435,6 +435,7 @@
     const watchCertificate=window.OpenStreamSearchCertificates.watch(host,signal);
     const applyFilters=()=>{let visible=0;for(const[id,f]of itemsById){const show=(filters.type==='all'||f.type===filters.type)&&(filters.year==='all'||String(f.year)===filters.year)&&(filters.season==='all'||String(f.searchSeason||'unknown')===filters.season);nodes.get(id).hidden=!show;if(show)visible++;}$('#search-empty').hidden=visible>0||!itemsById.size;};
     const updateOptions=()=>{for(const[key,values]of [['year',[...new Set([...itemsById.values()].map(f=>f.year).filter(Boolean))].sort((a,b)=>Number(b)-Number(a))],['season',[...new Set([...itemsById.values()].map(f=>f.searchSeason||'unknown'))].sort((a,b)=>Number(a)-Number(b))]]){const select=document.querySelector(`[data-search-filter="${key}"]`);for(const value of values)if(![...select.options].some(option=>option.value===String(value))){const option=document.createElement('option');option.value=value;option.textContent=key==='season'?(value==='unknown'?'季号未标注':'第 '+value+' 季'):value;select.append(option);}select.value=filters[key];}};
+    let rankedTitle=query;
     const addFilms=(items,raw=true)=>{
       const specificity=item=>Number(!!item.vod_year)+Number(!!item.vod_director)+Number(!!OpenStreamResultAggregator.getSeason?.(item));
       const ordered=items.slice().sort((a,b)=>Number((b.vod_name||b.name)===query)-Number((a.vod_name||a.name)===query)||specificity(b)-specificity(a)),visible=new Set(),claimed=new Set();
@@ -451,7 +452,7 @@
         }
         node._posterArt=img(f);watchCertificate(node,f);}
       // Keep the focused link mounted even when an exact title arrives after partial matches.
-      const focused=document.activeElement?.closest('[data-film]'),rank=data.compareTitles(query);
+      const focused=document.activeElement?.closest('[data-film]'),rank=data.compareTitles(rankedTitle);
       let next=null;
       for(const id of [...visible].sort((a,b)=>rank(itemsById.get(a),itemsById.get(b))).reverse()){
         const node=nodes.get(id);if(!node)continue;
@@ -464,13 +465,14 @@
     document.querySelectorAll('[data-search-filter]').forEach(select=>select.addEventListener('change',()=>{filters[select.dataset.searchFilter]=select.value;searchConditions.set(query,{...filters});if(searchConditions.size>8)searchConditions.delete(searchConditions.keys().next().value);applyFilters();}));
     const typeSelect=document.querySelector('[data-search-filter="type"]');typeSelect.value=filters.type;
     const cacheKey=JSON.stringify([query,data.sources()]),cached=recentSearchViews.get(cacheKey);
-    if(cached&&Date.now()-cached.time<300000){addFilms(cached.ids.map(id=>films.find(f=>f.id===id)).filter(Boolean),false);$('#search-progress').textContent='“'+query+'” · '+cached.ids.length+' 部影片';return;}
+    if(cached&&Date.now()-cached.time<300000){rankedTitle=cached.title;addFilms(cached.ids.map(id=>films.find(f=>f.id===id)).filter(Boolean),false);$('#search-progress').textContent='“'+query+'” · '+cached.ids.length+' 部影片';return;}
     const resolved=await data.resolveSearchTitle(query,films,signal);
     if(signal.aborted||token!==generation)return;
+    rankedTitle=resolved;
     const result=await searchFilms(resolved,signal,items=>{if(token!==generation)return;addFilms(items);$('#search-progress').textContent=`“${query}” · ${itemsById.size} 部影片，正在补充线路…`;});
     if(token!==generation)return;
     const accepted=result.results.filter(data.allowed);addFilms(accepted);const count=itemsById.size;
-    if(count){recentSearchViews.set(cacheKey,{time:Date.now(),ids:[...itemsById.keys()]});if(recentSearchViews.size>8)recentSearchViews.delete(recentSearchViews.keys().next().value);}
+    if(count){recentSearchViews.set(cacheKey,{time:Date.now(),title:resolved,ids:[...itemsById.keys()]});if(recentSearchViews.size>8)recentSearchViews.delete(recentSearchViews.keys().next().value);}
     const partial=result.statuses.some(value=>!['ready','success','no_result','skipped'].includes(value));
     $('#search-progress').textContent=`“${query}” · ${count} 部影片${partial?' · 部分来源暂未响应':''}`;
     if(!count){host.classList.remove('poster-grid');host.innerHTML=status(result.statuses.length&&result.statuses.every(value=>['ready','success','no_result','skipped'].includes(value))?'暂未找到影片。可以换个片名，或稍后重试。':'当前来源暂时无法响应，请稍后重试。');}

@@ -204,6 +204,41 @@ test('cold pinyin resolves a unique catalogue term once, without steering ambigu
  expect(lookups).toContain('zzx');
 });
 
+test('slow initials, title variants and re-opened suggestions keep one resolved query',async({page})=>{
+ let pools=0;
+ const requests=[];
+ await page.route('**/api/catalog/tmdb?**',async route=>{
+  const params=new URL(route.request().url()).searchParams;
+  if(params.get('kind')==='initials'){
+   pools++;await new Promise(done=>setTimeout(done,2650));
+   return route.fulfill({json:{items:[{title:'甄嬛传'}]}});
+  }
+  if(params.get('kind')==='lookup')requests.push(params.get('title'));
+  const items=params.get('title')==='甄嬛传'?[{id:'tv:71',provider:'tmdb',title:'甄嬛传',year:'2011',type_name:'电视剧'}]:[];
+  return route.fulfill({json:{items}});
+ });
+ await page.goto('/#home');
+ await page.evaluate(()=>{
+  window.queries=[];
+  OpenStreamSourceAdapter.search=async()=>({list:[{vod_name:'枕红妆',type_name:'国产剧',vod_year:'2026',vod_id:8,source_code:'qa'}]});
+  OpenStreamStreamingSearch.runStreamingSearch=async({query,onSourceDone,onUpdate})=>{
+   window.queries.push(query);
+   const results=['后宫·甄嬛传','甄嬛传'].map((vod_name,i)=>({vod_id:71+i,source_code:'qa',type_name:'内地剧',vod_name,vod_year:'2011'}));
+   onSourceDone({status:'ready'});onUpdate({results});return {results};
+  };
+ });
+ const input=page.locator('#command-input');
+ for(const q of ['zhz','ZHZ']){
+  await page.locator('#search').click();await input.fill(q);
+  await expect(page.getByRole('listbox',{name:'搜索建议'}).getByRole('option').first()).toHaveAccessibleName(/^甄嬛传/,{timeout:7500});
+  await input.press('Enter');await expect(page.locator('#search-progress')).toContainText(q);
+  await expect(page.locator('#live-results h3')).toHaveText(['甄嬛传','后宫·甄嬛传']);
+ }
+ expect(await page.evaluate(()=>window.queries)).toEqual(['甄嬛传','甄嬛传']);
+ expect(pools).toBe(1);
+ expect([...new Set(requests)]).toEqual(['甄嬛传']);
+});
+
 test('recent episode order appears only on covered television catalogues; movies retain their own sort',async({page})=>{
  const seen=[];
  await page.route('**/api/catalog/tmdb?**',route=>{
