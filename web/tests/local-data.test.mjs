@@ -44,3 +44,28 @@ test('sync merges personal records without invalidating unrelated visible cards 
   assert.doesNotMatch(storage.get('openstream_live_filmRecords'),/film-card/);
  }
 });
+
+test('portable archive keeps the 500-record v1 boundary and round trips large libraries in ordered batches',()=>{
+ for(const n of [499,500,501]){
+  const {api,c}=fixture();
+  for(let i=1;i<n;i++){const id='film-b'+i;c.films.push({id,name:'电影'+i});c.favorites.add(id)}
+  const exported=api.archive(),bytes=JSON.stringify(exported);
+  assert.equal(exported.version,n>500?2:1);
+  assert.doesNotMatch(bytes,/private|token|secret|candidates|lines/);
+  const dest=fixture();
+  assert.equal(dest.api.previewArchive(bytes).counts.favorites,n);
+  dest.api.applyArchive(bytes,{mode:'replace'});dest.api.applyArchive(bytes);
+  assert.deepEqual([...dest.c.favorites],[...c.favorites]);assert.equal(dest.c.historyMetadata['film-a'].position,50);
+ }
+});
+test('oversized archive splits by byte size; damaged or incomplete batches never partially import',()=>{
+ const {api,c}=fixture();
+ for(let i=0;i<499;i++){const id='film-max'+i;c.films.push({id,name:'电影'+i,description:'文'.repeat(1200),cast:'人'.repeat(160),director:'导'.repeat(160)});c.favorites.add(id)}
+ const exported=plain(api.archive());assert.equal(exported.version,2);assert.ok(exported.parts.length>=2);
+ const dest=fixture(),before=[...dest.storage];
+ for(const mutate of [v=>v.parts.pop(),v=>v.parts.splice(1,1,v.parts[0]),v=>v.parts[1].data.films[0].id='bad/shape']){
+  const broken=plain(exported);mutate(broken);assert.throws(()=>dest.api.applyArchive(broken,{mode:'replace'}));assert.deepEqual([...dest.storage],before);
+ }
+ dest.api.applyArchive(exported,{mode:'replace'});assert.equal(dest.c.favorites.size,500);
+ dest.api.restore();assert.equal(dest.c.favorites.size,1);
+});
