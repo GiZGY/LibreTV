@@ -3,7 +3,6 @@
   const previewRender = render;
   const data = LiveData;
   const catalogProvider='tmdb';
-  const recommendations = new Map();
   const shelfPositions=new Map();
   function restoreShelves(){
     for(const [selector,key] of [['#home-recommendations > .poster-grid','genre:'+homeGenre],['#live-tv > .poster-grid','tv']]){
@@ -14,15 +13,14 @@
   document.addEventListener('scroll',event=>{const shelf=event.target;if(shelf.dataset?.shelfKey)shelfPositions.set(shelf.dataset.shelfKey,shelf.scrollLeft);},true);
   const homeGenreTasks=new Map();
   async function loadHomeGenre(genre){
-    const key='home-genre:'+genre,hit=recommendations.get(key);
-    if(hit&&Date.now()-hit.time<300000)return hit;
-    if(!homeGenreTasks.has(genre)){
-      const task=data.discoverTMDB({type:'电影',genre,year:'全部',sort:'精选',minRating:6.5,page:1,pageSize:40})
-        .then(result=>{const entry={time:Date.now(),items:result.items.map(item=>register(item,true))};recommendations.set(key,entry);return entry;})
-        .finally(()=>homeGenreTasks.delete(genre));
-      homeGenreTasks.set(genre,task);
+    const key=new Date().toISOString().slice(0,10)+':'+genre;
+    if(!homeGenreTasks.has(key)){
+      const task=data.homeShelf('电影',genre)
+        .then(result=>({items:result.items.map(item=>register(item,true))}))
+        .finally(()=>homeGenreTasks.delete(key));
+      homeGenreTasks.set(key,task);
     }
-    return homeGenreTasks.get(genre);
+    return homeGenreTasks.get(key);
   }
   function prefetchHomeGenres(signal){
     const connection=navigator.connection;
@@ -214,22 +212,16 @@
   const featuredFilms=()=>homeItems.filter(f=>Number(f.rating)>=7).slice(0,8);
   const homeRecommendations=()=>{const ids=new Set(featuredFilms().map(f=>f.id));return homeItems.filter(f=>Number(f.rating)>=6.5&&!ids.has(f.id)).slice(0,20);};
   async function fetchHome(signal, token) {
-    const cached = recommendations.get('home');
-    if (cached && Date.now()-cached.time<300000) homeItems=cached.items;
-    else {
-      const {items:list}=await data.discoverTMDB({type:'电影',genre:'全部',year:'全部',sort:'精选',minRating:6.5,page:1,pageSize:40,signal});
-      if(token!==generation)return;
-      homeItems=list.map(item=>register(item,true));
-      recommendations.set('home',{items:homeItems,time:Date.now()});
-    }
-    if(token!==generation)return;
+    const {items:list}=await data.homeShelf('电影','全部',signal);
+    if(token!==generation||signal.aborted)return;
+    homeItems=list.map(item=>register(item,true));
     const featured=featuredFilms(), rest=homeRecommendations();
     // The featured strip and the recommendation grid use disjoint lists.
     window.OpenStreamLibrary?.notifyResume();$('#main').innerHTML=`<div id="hero-slot">${heroMarkup(featured)}</div><div class="section-head"><h2>推荐影片</h2><a class="text-button" href="#discover">发现更多 ${icon('arrow')}</a></div><div class="filter-tabs">${['全部','科幻','悬疑','剧情','历史'].map(genre=>`<button class="chip ${homeGenre===genre?'selected':''}" data-live-home-genre="${genre}" aria-pressed="${homeGenre===genre}">${genre}</button>`).join('')}</div><div id="home-recommendations">${homeGenre==='全部'?grid(rest):status('正在加载影片…',false)}</div><div class="section-head"><h2>热门剧集</h2></div><div id="live-tv">${status('正在加载剧集…',false)}</div>`;
     setupHeroRibbon();
     if(homeGenre!=='全部')await updateHomeGenre(homeGenre);
     try {
-      const {items:tv}=await data.discoverTMDB({type:'电视剧',genre:'全部',year:'全部',sort:'精选',minRating:6.5,page:1,signal});
+      const {items:tv}=await data.homeShelf('电视剧','全部',signal);
       if(token===generation)$('#live-tv').innerHTML=grid(tv.map(item=>{const f=register(item,true);f.type='电视剧';return f;}));
     } catch(error) {if(token===generation)$('#live-tv').innerHTML=status(error.message);}
     if(token===generation&&!signal.aborted){restoreShelves();prewarmSavedPosters(signal);prefetchHomeGenres(signal);}

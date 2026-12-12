@@ -167,3 +167,70 @@ test('indexed API never reads database before human verification',async()=>{
     assert.equal(res.code,428);assert.equal(calls,0);assert.equal(res.headers['Cache-Control'],'private, no-store');
   }finally{for(const [key,value]of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}
 });
+
+test('recovery enforces co-existence capacity and verifies a complete detached copy before making it ready',async()=>{
+  const {assertRecoverySpace,verifyStage,importStage}=await import('../server/catalog-recovery.mjs');
+  assert.throws(()=>assertRecoverySpace(325*1048576,140*1048576),{status:507});
+  const db=new PGlite();const source=async(s,v)=>(await db.query(s,v)).rows;
+  const destDB=new PGlite();const dest=async(s,v)=>(await destDB.query(s,v)).rows;
+  try{
+    const schema=await readFile(new URL('../server/catalog-schema.sql',import.meta.url),'utf8');
+    await db.exec(schema);
+    const store=createSyncStore(source);let state=await store.begin({from:1990,to:2026,today:'2026-12-10'});
+    await assert.rejects(verifyStage(source),{status:409});
+    const entries=Array.from({length:37},(_,i)=>['movie','tv'].map(m=>indexEntry(raw(i+1,i+1990),m))).flat();
+    state=await store.checkpoint(state,{...state.cursor,complete:true,items:[],queue:[]},entries);
+    const verified=await verifyStage(source,'2026-12-11');assert.equal(verified.count,74);
+    await assert.rejects(verifyStage(source,'2027-02-01'),{status:409});
+    const initialize=async()=>{await destDB.exec('CREATE SCHEMA IF NOT EXISTS catalog_v2;SET search_path=catalog_v2,pg_catalog;'+schema);};
+    let n=0;const failing=async(s,v)=>{if(s.includes('WITH owner')&&++n===2)throw Error('simulated outage');return dest(s,v);};
+    await assert.rejects(importStage({sourceQuery:source,targetQuery:failing,initialize,verified}),/simulated outage/);
+    assert.equal((await dest("select count(*)::int n from catalog_revisions where status='ready'"))[0].n,0);
+    const imported=await importStage({sourceQuery:source,targetQuery:dest,initialize,verified});
+    assert.equal(imported.count,74);assert.deepEqual(await importStage({sourceQuery:source,targetQuery:dest,initialize,verified}),imported);
+    await dest("update catalog_entries set score=0 where year=1990");await assert.rejects(importStage({sourceQuery:source,targetQuery:dest,initialize,verified}),{status:409});
+  }finally{await db.close();await destDB.close();}
+});
+
+test('detached network recovery backs off within budget and does not retry invalid data or permissions',async()=>{
+  const {stageRetryDelay}=await import('../server/catalog-recovery.mjs');
+  assert.deepEqual(Array.from({length:8},(_,n)=>stageRetryDelay({status:504},n,3600000)),[5000,15000,60000,120000,300000,600000,1200000,1800000]);
+  for(const status of [401,403,404,409,507,502])assert.equal(stageRetryDelay({status},0,3600000),null);
+  assert.equal(stageRetryDelay({status:504},8,3600000),null);
+  assert.equal(stageRetryDelay({status:502,transient:true},4,3600000),300000);
+  assert.equal(stageRetryDelay({status:429},0,3600000),60000);
+  assert.equal(stageRetryDelay({status:429,retryAfterMs:2400000},0,120000),null);
+  const get=async status=>{try{await tmdbSyncRequest({token:'test',fetchImpl:async()=>new Response(null,{status,headers:{'Retry-After':'125'}})})(new URL('https://api.themoviedb.org/3/discover/movie'));}catch(e){return e;}};
+  assert.equal(stageRetryDelay(await get(403),0,3600000),null);
+  assert.equal(stageRetryDelay(await get(503),0,3600000),125000);
+  assert.equal(stageRetryDelay(await get(429),0,3600000),125000);
+});
+
+test('detached pacing: 8 starts/s, slows on 429, obeys Retry-After, and does not burst after a pause',async()=>{
+  let t=100000,next=200;const starts=[];
+  const read=tmdbSyncRequest({token:'fixture',stagingFast:true,now:()=>t,sleep:async ms=>{t+=ms;},fetchImpl:async()=>{starts.push(t);return new Response('{}',{status:next,headers:{'Retry-After':'90'}});}});
+  const u=new URL('https://api.themoviedb.org/3/discover/movie');
+  await read(u);await read(u);assert.equal(starts[1]-starts[0],125);
+  next=429;await assert.rejects(read(u),{status:429});const count=starts.length;next=200;
+  await assert.rejects(read(u),e=>e.status===429&&e.retryAfterMs===90000);assert.equal(starts.length,count);
+  t+=90001;await read(u);await read(u);assert.equal(starts.at(-1)-starts.at(-2),250);
+  for(let i=0;i<63;i++)await read(u);
+  assert.equal(starts.at(-1)-starts.at(-2),200);
+  t+=90000;await read(u);await read(u);assert.equal(starts.at(-1)-starts.at(-2),200);
+});
+
+test('batch fills network slots across locally rejected rows; regional fallback retained for a qualifying translated title',async()=>{
+  const captured=[];let active=0,peak=0;
+  const mk=(id,title,extra={})=>{const r=raw(id,2020,{title,...extra});delete r.origin_country;return r;};
+  const rows=Array.from({length:16},(_,i)=>mk(i+1,i%4===0?'Foreign':'Unrated below threshold',{vote_average:i%4===0?7:3}));
+  const cursor={queue:[{media:'movie',start:'2020-01-01',end:'2020-01-31',page:1}],items:[],requests:0,pages:0};
+  const store={capacity:async()=>0,checkpoint:async(s,c,e)=>({...s,cursor:c,entries:e})};
+  const request=async u=>{
+    if(u.pathname.includes('/discover/')){const lang=u.searchParams.get('language');captured.push(lang);return {results:lang==='zh-CN'?rows:rows.map(r=>({...r,title:'中文影片'+r.id})),total_pages:1};}
+    const id=Number(u.pathname.split('/').at(-1));peak=Math.max(peak,++active);await new Promise(r=>setTimeout(r,2));active--;return {id,origin_country:['CN']};
+  };
+  const res=await syncBatch({state:{cursor},store,request,maxRequests:12});
+  assert.deepEqual(captured,['zh-CN','zh-TW']);assert.equal(peak,4);assert.deepEqual(res.entries.map(e=>e.tmdb_id),[1,5,9,13]);assert.equal(res.cursor.complete,true);
+  const empty=await syncBatch({state:{cursor},store,maxRequests:12,request:async u=>{assert.equal(u.searchParams.get('language'),'zh-CN');return {results:[mk(77,'Foreign',{vote_average:3})],total_pages:1};}});
+  assert.equal(empty.batchRequests,1);assert.equal(empty.entries.length,0);
+});

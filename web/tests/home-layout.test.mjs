@@ -9,12 +9,12 @@ test('home shelves stay at two rows and retain overflow titles',()=>{
  assert.match(css,/overflow-x:auto/);
  assert.doesNotMatch(source,/homeGridColumns|scheduleHomeLayout/);
 });
-test('foreground and prefetch share one request and cache genre data',async()=>{
+test('foreground and prefetch share one in-flight genre request',async()=>{
  let calls=0;
- const context=vm.createContext({recommendations:new Map(),AbortSignal,register:item=>item,data:{discoverTMDB:async()=>{calls++;return {items:[{id:'one'}]}}}});
+ const context=vm.createContext({recommendations:new Map(),AbortSignal,register:item=>item,data:{homeShelf:async()=>{calls++;return {items:[{id:'one'}]}}}});
  vm.runInContext(source.slice(source.indexOf('  const homeGenreTasks='),source.indexOf('  function prefetchHomeGenres(')),context);
  await Promise.all([context.loadHomeGenre('科幻'),context.loadHomeGenre('科幻')]);
- await context.loadHomeGenre('科幻');assert.equal(calls,1);
+ assert.equal(calls,1);
 });
 test('prefetch has save-data, slow-network and route cancellation guards',()=>{
  const fn=source.slice(source.indexOf('  function prefetchHomeGenres('),source.indexOf('  const discoveryLastSuccess'));

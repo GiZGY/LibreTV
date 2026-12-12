@@ -27,13 +27,18 @@ export function syncUrl(task,language='zh-CN'){
   return url;
 }
 
-export function indexEntry(raw,media){
+function entryFacts(raw){
   if(raw.adult===true||!Number.isSafeInteger(raw.id)||raw.id<=0)return null;
   const score=Number(raw.vote_average),votes=Number(raw.vote_count)||0;
   if(!Number.isSafeInteger(votes)||votes<0)return null;
   if(votes>0&&(!Number.isFinite(score)||score<5))return null;
   const release=raw.release_date||raw.first_air_date;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(release||'')||!Number.isFinite(Date.parse(release))||new Date(release).toISOString().slice(0,10)!==release)return null;
+  return {score,votes,release};
+}
+export function indexEntry(raw,media){
+  const facts=entryFacts(raw);if(!facts)return null;
+  const {score,votes,release}=facts;
   const item=normalizeCatalog({results:[raw],total_pages:1,total_results:1},{media,type:media==='movie'?'电影':'电视剧',page:1}).items[0];
   if(!item||!catalogItemAllowed(item))return null;
   // Descriptions and credits remain on the detail endpoint, not every index row.
@@ -116,10 +121,17 @@ export async function syncBatch({store,request,state,maxRequests=40,maxMs=45000,
     await store.capacity();
     while(now()<deadline&&requests<maxRequests){
       if(cursor.items.length){
-        const group=cursor.items.slice(0,Math.min(4,maxRequests-requests));
-        const completed=await Promise.allSettled(group.map(async({raw,media})=>{
-          const entry=indexEntry(raw,media);
-          if(entry&&!Array.isArray(raw.origin_country)){
+        // The four slots are for network requests, not four raw records. Most
+        // records can be handled locally. Still commit only a contiguous prefix.
+        const group=[],limit=Math.min(4,maxRequests-requests);let lookups=0;
+        for(const {raw,media} of cursor.items){
+          const entry=indexEntry(raw,media),lookup=!!entry&&!Array.isArray(raw.origin_country);
+          if(lookup&&lookups===limit)break;
+          if(lookup)lookups++;
+          group.push({raw,media,entry,lookup});
+        }
+        const completed=await Promise.allSettled(group.map(async({raw,media,entry,lookup})=>{
+          if(lookup){
             let details;
             try{details=await fetchJson(new URL(`https://api.themoviedb.org/3/${media}/${raw.id}?language=zh-CN`));}
             catch(error){if(error.status===404)return null;throw error;}
@@ -146,7 +158,7 @@ export async function syncBatch({store,request,state,maxRequests=40,maxMs=45000,
         if(!Array.isArray(raw.results)||!Number.isInteger(raw.total_pages)||raw.total_pages<0)throw fail(502,'上游目录格式异常');
         if(raw.total_pages>500)return {overflow:true};
         let results=raw.results;
-        if(results.some(item=>!/[\u3400-\u9fff]/.test(preferredTitle(item)))){
+        if(results.some(item=>!/[\u3400-\u9fff]/.test(preferredTitle(item))&&entryFacts(item))){
           const regional=await fetchJson(syncUrl(pageTask,'zh-TW'));
           if(!Array.isArray(regional.results))throw fail(502,'中文目录返回异常');
           const titles=new Map(regional.results.map(item=>[item.id,preferredTitle(item)]));
@@ -174,16 +186,40 @@ export async function syncBatch({store,request,state,maxRequests=40,maxMs=45000,
   return {...next,batchRequests:requests,batchEntries:unique.length};
 }
 
-export function tmdbSyncRequest({token,fetchImpl=fetch}={}){
+export function tmdbSyncRequest({token,fetchImpl=fetch,timeoutMs=10000,stagingFast=false,now=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
   if(!token)throw fail(503,'未配置 TMDB 凭据');
-  let nextSlot=0;
+  const ceiling=stagingFast?8:4;
+  let rate=ceiling,lastStart=-Infinity,good=0,cooldownUntil=0;
+  function slow(){
+    if(stagingFast){rate=Math.max(2,rate/2);good=0;}
+  }
   return async url=>{
     if(url.origin!=='https://api.themoviedb.org')throw fail(400,'同步地址无效');
-    const slot=Math.max(Date.now(),nextSlot);nextSlot=slot+250;
-    const delay=slot-Date.now();if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay));
+    for(;;){
+      const t=now();
+      if(cooldownUntil>t)throw Object.assign(fail(429,'上游请求冷却中'),{retryAfterMs:cooldownUntil-t});
+      const delay=lastStart+Math.ceil(1000/rate)-t;
+      if(delay<=0){lastStart=t;break;}
+      await sleep(delay);
+    }
     let response;
-    try{response=await fetchImpl(url,{headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(10000)});}catch{throw fail(504,'目录同步网络超时');}
-    if(!response.ok)throw fail([404,429].includes(response.status)?response.status:502,'上游暂时不可用，进度已保留');
-    try{return await response.json();}catch{throw fail(502,'上游目录格式异常');}
+    const signal=AbortSignal.timeout(timeoutMs);
+    try{response=await fetchImpl(url,{headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error',signal});}catch{slow();throw fail(504,'目录同步网络超时');}
+    if(!response.ok){
+      const error=fail([401,403,404,429].includes(response.status)?response.status:502,'上游暂时不可用，进度已保留');
+      if(response.status>=500)error.transient=true;
+      if(response.status===429||response.status===503){
+        const raw=response.headers?.get('retry-after');
+        if(raw){const ms=/^\d+$/.test(raw)?Number(raw)*1000:Date.parse(raw)-Date.now();if(Number.isFinite(ms)&&ms>0)error.retryAfterMs=ms;}
+      }
+      if(response.status===429||response.status>=500)slow();
+      if(stagingFast&&(response.status===429||error.retryAfterMs))cooldownUntil=Math.max(cooldownUntil,now()+Math.max(error.retryAfterMs||0,response.status===429?60000:0));
+      await response.body?.cancel?.().catch(()=>{});throw error;
+    }
+    try{
+      const body=await response.json();
+      if(rate<ceiling&&++good>=64){rate=Math.min(ceiling,rate+1);good=0;}
+      return body;
+    }catch{if(signal.aborted){slow();throw fail(504,'目录同步网络超时');}throw fail(502,'上游目录格式异常');}
   };
 }

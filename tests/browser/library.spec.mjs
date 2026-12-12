@@ -180,7 +180,7 @@ async function preloadFixture(page,count=30){
 }
 test('home idly preloads only the first saved screens, serially, without rewriting progress or polling',async({page})=>{
  const stats=await preloadFixture(page);let finishTV;
- await page.route('**/api/catalog/tmdb?**',async(route,request)=>{const u=new URL(request.url());if(u.searchParams.get('kind')!=='discover')return route.fallback();if(u.searchParams.get('type')==='电视剧')await new Promise(r=>finishTV=r);return route.fulfill({json:{items:[],total:0}});});
+ await page.route('**/api/catalog/tmdb?**',async(route,request)=>{const u=new URL(request.url());if(u.searchParams.get('kind')!=='home')return route.fallback();if(u.searchParams.get('type')==='电视剧')await new Promise(r=>finishTV=r);return route.fulfill({json:{items:[],total:0}});});
  await page.goto('/#home');await expect.poll(()=>!!finishTV).toBe(true);expect(stats().details).toBe(0);const original=await page.evaluate(()=>localStorage.getItem('openstream_live_historyMetadataV2'));finishTV();await expect.poll(()=>stats().images).toBe(14);expect(stats()).toEqual({details:14,images:14,peak:1});
  const ids=await page.evaluate(()=>JSON.parse(localStorage.getItem('openstream_live_filmRecords')).filter(f=>f.cover).map(f=>f.id));expect(ids.sort()).toEqual([...Array.from({length:8},(_,i)=>'film-preload'+i),...Array.from({length:6},(_,i)=>'film-preload'+(24+i))].sort());expect(await page.evaluate(()=>localStorage.getItem('openstream_live_historyMetadataV2'))).toBe(original);await page.clock.install();await page.clock.fastForward(5*60000);expect(stats()).toEqual({details:14,images:14,peak:1});
 });
