@@ -38,6 +38,7 @@ html=html.replace(/<script defer src="(?:app|player-preview|playback-session)\.j
 html=html.replace('</head>','<link rel="stylesheet" href="'+asset.get('library-tools.css')+'">'+manifest+'</head>');
 html=html.replace('</head>','<link rel="preconnect" href="https://image.tmdb.org"><link rel="preconnect" href="https://challenges.cloudflare.com">'+scripts.map(src=>'<script defer src="'+asset.get(src)+'"></script>').join('')+'</head>');
 const version=crypto.createHash('sha256').update(html).digest('hex').slice(0,16);
+html=html.replace('</head>','<meta name="openstream-build" content="'+version+'"></head>');
 await fs.writeFile(path.join(output,'index.html'),html);
 await fs.copyFile(path.join(root,'VERSION.txt'),path.join(output,'VERSION.txt'));
 await fs.copyFile(path.join(root,'robots.txt'),path.join(output,'robots.txt'));

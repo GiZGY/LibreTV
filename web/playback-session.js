@@ -3,7 +3,7 @@
  let active=null,pendingIntent=null;
  const clock=()=>performance.now(),ms=value=>Number.isFinite(value)?Math.max(0,Math.round(value)):0;
  const engine=()=>/Edg\//.test(navigator.userAgent)?'Edge':/Chrome\//.test(navigator.userAgent)?'Chromium':/Safari\//.test(navigator.userAgent)?'WebKit':'other';
- const version=()=>[...document.scripts].map(script=>script.src).join(' ').match(/static\/([a-f0-9]{16})\//)?.[1]||'development';
+ const version=()=>document.querySelector?.('meta[name="openstream-build"]')?.content||[...document.scripts].map(script=>script.src).join(' ').match(/static\/([a-f0-9]{16})\//)?.[1]||'development';
  const stages={render:'renderMs',access:'accessMs',source:'sourceMs',address:'addressMs',engine:'engineMs',media:'mediaLoadMs'};
  function createSession({now=clock,transition='open',trigger='open',expectedKey=null,startedAt=null}={}){
   active?.dispose('superseded');

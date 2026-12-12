@@ -341,6 +341,19 @@ function syncFavoriteButtons(){
   if(compact)button.setAttribute('aria-label',(active?'取消收藏':'收藏')+(films.find(f=>f.id===button.dataset.id)?.name||'影片'));
  });
 }
+document.addEventListener('openstream:data-restored',event=>{
+ const sync=event.detail?.fromSync;
+ if(!location.hash.startsWith('#player/')&&(!sync||['#library','#history'].includes(location.hash)))void render();
+ if(sync){
+  syncFavoriteButtons();
+  if(['','#home'].includes(location.hash))window.OpenStreamLibrary?.notifyResume();
+ }
+ $('#autoplay').checked=load('autoplay',true);
+ $('#motion').checked=load('motion',false);
+ document.body.classList.toggle('reduce-motion',$('#motion').checked);
+ const autoTheme=$('#auto-theme');if(autoTheme)autoTheme.checked=load('mobileAutoTheme',true);
+ window.refreshAppearance?.();
+});
 function changeLibrary(changes){
  try{
   if(window.OpenStreamLocalData)window.OpenStreamLocalData.saveLibrary(changes);
