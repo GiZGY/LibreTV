@@ -40,15 +40,15 @@ test('partial favorite storage failure rolls back and never announces success',a
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('openstream_live_favorites')||'[]'))).toEqual([]);
  await page.reload();await expect(button).toHaveAttribute('aria-pressed','false');
 });
-test('paired progress saves read a bounded number of keys without a full snapshot',async({page})=>{
+for(const size of [20,200,400])test('paired progress saves read a bounded number of keys without a full snapshot: '+size,async({page})=>{
  await setup(page);
- await page.addInitScript(()=>{
-  const p='openstream_live_',f=Array.from({length:400},(_,i)=>({id:'film-'+i,name:'剧集'+i,type:'电视剧',episodes:3}));
+ await page.addInitScript(size=>{
+  const p='openstream_live_',f=Array.from({length:size},(_,i)=>({id:'film-'+i,name:'剧集'+i,type:'电视剧',episodes:3}));
   localStorage.setItem(p+'filmRecords',JSON.stringify(f));
   localStorage.setItem(p+'favorites',JSON.stringify(f.map(o=>o.id)));
   localStorage.setItem(p+'history',JSON.stringify([f[0].id]));
   localStorage.setItem('openstream_device_sync_v1',JSON.stringify({credential:'a'.repeat(43),enabled:true,approved:true}));
- });
+ },size);
  await page.route('**/api/sync/device',route=>route.fulfill({json:{records:[]}}));
  await page.goto('/#discover');await expect(page.locator('#discovery-cards article')).toHaveCount(1);
  const counts=await page.evaluate(()=>{

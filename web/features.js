@@ -22,6 +22,11 @@
   async function start(group){
     const paths=initial.get(group);
     if(!paths?.length)throw Error('页面已更新，请刷新');
+    if(group==='player'&&!window.Artplayer&&!document.querySelector('link[data-player-engine]')){
+      const preload=document.createElement('link');
+      preload.rel='preload';preload.as='script';preload.href='libs/artplayer.min.js?v=5.4.0';
+      preload.dataset.playerEngine='';document.head.append(preload);
+    }
     const result=await Promise.allSettled(paths.map(resource));
     if(result.every(r=>r.status==='fulfilled'))return;
     // A previous deployment's HTML can outlive its immutable assets. Retry only
