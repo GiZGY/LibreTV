@@ -205,3 +205,20 @@ test('one compositor timeline and bounded copies remain stable over many loops w
  const duration=await period(page);for(const boundary of [duration*2,duration*10,duration*100]){await phase(page,boundary-.001);const before=await ribbon.screenshot();await phase(page,boundary+.001);const after=await ribbon.screenshot();const error=frameError(before,after);if(error>=1){const {writeFile}=await import('node:fs/promises');await writeFile(test.info().outputPath('before.png'),before);await writeFile(test.info().outputPath('after.png'),after);console.log(await ribbon.evaluate(r=>({groups:[...r.firstElementChild.children].map(g=>g.getBoundingClientRect().toJSON()),track:r.firstElementChild.getBoundingClientRect().toJSON()})));}expect(error).toBeLessThan(1);}
  expect(await page.evaluate(()=>window.ribbonChanges)).toBe(0);await page.evaluate(()=>window.ribbonObserver.disconnect());
 });
+
+test('home holds its edition across midnight and fetches the next one on re-entry',async({page})=>{
+ await page.clock.install({time:new Date('2026-12-10T23:59:00Z')});
+ const dates=[];
+ await page.route('**/api/catalog/tmdb?**',route=>{
+  const p=new URL(route.request().url()).searchParams,day=p.get('day'),main=p.get('kind')==='home'&&p.get('type')==='电影'&&p.get('genre')==='全部';
+  if(main)dates.push(day);
+  return route.fulfill({json:{items:main?[{id:'movie:11',title:'主图'+day,year:'2026',type_name:'电影',rate:'8',cover:'https://image.tmdb.org/t/p/w500/home.jpg'}]:[]}});
+ });
+ await page.route('https://image.tmdb.org/**',r=>r.fulfill({status:204}));
+ await page.goto('/#home');const hero=page.locator('#hero-slot');await expect(hero).toContainText('主图2026-12-10');
+ await page.clock.setSystemTime(new Date('2026-12-11T00:01:00Z'));
+ await expect(hero).toContainText('主图2026-12-10');expect(dates).toEqual(['2026-12-10']);
+ const revisit=async()=>{await page.evaluate(()=>location.hash='about');await expect(hero).toHaveCount(0);await page.evaluate(()=>location.hash='home');};
+ await revisit();await expect(hero).toContainText('主图2026-12-11');await revisit();await expect(hero).toContainText('主图2026-12-11');
+ expect(dates).toEqual(['2026-12-10','2026-12-11']);
+});

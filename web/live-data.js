@@ -214,15 +214,19 @@
     if(hit&&hit.until>Date.now())return hit.data;
     if(!tmdbPending.has(key)){
       // A user completing verification must not consume the catalogue network budget.
-      const task=Promise.resolve().then(()=>window.HumanAccess?.ensure()).then(()=>json('/api/catalog/tmdb?'+key,AbortSignal.timeout(params.filtered==='1'?22000:9000))).then(result=>{
+      const task=Promise.resolve().then(()=>window.HumanAccess?.ensure()).then(()=>json('/api/catalog/tmdb?'+key,AbortSignal.timeout(params.filtered==='1'||params.kind==='home'?22000:9000))).then(result=>{
         if(params.kind==='detail'?!result.item:!Array.isArray(result.items))throw new Error('影片资料暂不可用');
-        tmdbCache.delete(key);tmdbCache.set(key,{until:Date.now()+3600000,data:result});
+        tmdbCache.delete(key);tmdbCache.set(key,{until:Date.now()+(result.stale?60000:3600000),data:result});
         while(tmdbCache.size>40)tmdbCache.delete(tmdbCache.keys().next().value);
         return result;
       }).finally(()=>tmdbPending.delete(key));
       tmdbPending.set(key,task);
     }
     return waitFor(tmdbPending.get(key),signal);
+  }
+  function homeShelf(type,genre,signal){
+    const day=new Date().toISOString().slice(0,10);
+    return catalogRequest({kind:'home',type,genre,day},signal);
   }
   async function suggestTitles(title,signal,includeSources){
     const replies=await Promise.allSettled(['电影','电视剧'].map(type=>catalogRequest({kind:'lookup',title,type},signal)));
@@ -301,5 +305,5 @@
     const state=catalogState.get(url.href)||{};
     return {items,rawCount:data.data.length,hasNext:data.data.length===20,total:null,...state};
   }
-  window.LiveData = { json, proxied, image, sources, detail, firstDetail, recommend, discover, discoverTMDB, suggestTitles, lookupTMDB, detailTMDB, relatedTMDB, subjectMetadata, resolveEpisode, parseLines, safeURL, text, allowed, titleMatcher, foldTitle };
+  window.LiveData = { json, proxied, image, sources, detail, firstDetail, recommend, discover, discoverTMDB, homeShelf, suggestTitles, lookupTMDB, detailTMDB, relatedTMDB, subjectMetadata, resolveEpisode, parseLines, safeURL, text, allowed, titleMatcher, foldTitle };
 })();

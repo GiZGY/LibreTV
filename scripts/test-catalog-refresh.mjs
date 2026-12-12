@@ -84,3 +84,30 @@ test('real PostgreSQL refresh is atomic, rechecks exclusions, preserves pins and
     assert.equal((await q('SELECT count(*)::int n FROM catalog_revisions'))[0].n,4);
   }finally{await db.close();}
 });
+
+test('isolated interval catalogue: immutable pins, CAS, delete, reinsert, no-op and bounded pruning',async()=>{
+  const {createIntervalStore}=await import('../server/catalog-intervals.mjs');
+  const db=new PGlite();const q=async(sql,p)=>(await db.query(sql,p)).rows;
+  try{
+    for(const name of ['catalog-schema.sql','catalog-intervals.sql'])await db.exec(await readFile(new URL('../server/'+name,import.meta.url),'utf8'));
+    const store=createIntervalStore(q),full=createSyncStore(q),entry=(id,extra)=>indexEntry({...movie(id),genre_ids:[878],...extra},'movie');
+    const live=async revision=>(await createIndexReader({query:q,intervals:true})(revision?{revision}:{})).items.map(i=>i.title).sort();
+    let base=await full.begin({from:1990,to:2026,today:'2026-09-23'});
+    const complete=c=>({...c,queue:[],items:[],complete:true});
+    base=await full.checkpoint(base,complete(base.cursor),[entry(1),entry(2),entry(3)]);await full.publish(base);
+    const s=await store.beginRefresh('2026-09-25');
+    assert.equal((await q('select count(*)::int n from catalog_entries'))[0].n,3);
+    await assert.rejects(store.publishRefresh(s),{status:409});
+    let n=await store.checkpoint(s,s.cursor,[entry(1,{title:'更新片名'}),entry(2),entry(4)],[{media:'movie',tmdb_id:3}]);
+    await assert.rejects(store.checkpoint(s,s.cursor,[entry(999)]),{status:409});
+    n=await store.checkpoint(n,complete(n.cursor),[entry(1,{title:'更新片名'}),entry(3,{title:'回归影片'})],[{media:'movie',tmdb_id:4}]);
+    assert.deepEqual(await live(),['测试影片1','测试影片2','测试影片3']);
+    await store.publishRefresh(n);assert.deepEqual(await live(),['更新片名','测试影片2','回归影片'].sort());
+    assert.equal((await q('select count(*)::int n from catalog_entries'))[0].n,5);
+    let last=await store.beginRefresh('2026-09-26');
+    last=await store.checkpoint(last,complete(last.cursor),[],[]);await store.publishRefresh(last);
+    await q("update catalog_revisions set published_at=now()-interval '3 days'");await store.prune();
+    await assert.rejects(live(base.id),{status:410});assert.deepEqual(await live(n.id),await live(last.id));
+    assert.equal((await q('select count(*)::int n from catalog_entries'))[0].n,3);
+  }finally{await db.close();}
+});
