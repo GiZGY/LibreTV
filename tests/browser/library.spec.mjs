@@ -243,3 +243,19 @@ test('updates lead on entry; a caught-up series stays under watching until its f
  await page.locator('[data-library-category=completed]').click();await expect(cards).toHaveCount(2);
  await page.locator('[data-library-category=updates]').click();await expect(cards).toHaveCount(0);
 });
+test('filtering while the first episode check is in flight never mistakes unknown for no update',async({page})=>{
+ await seed(page);await page.goto('/#about');
+ await page.evaluate(()=>{
+  const f=films.find(f=>f.id==='film-library1');f.episodes=4;
+  window.checkCount=0;
+  LiveLibrary.checkUpdates=async f=>{window.checkCount++;await new Promise(resolve=>window.releaseUpdate=resolve);f.episodes=6;return 6;};
+  location.hash='library';
+ });
+ await expect.poll(()=>page.evaluate(()=>window.checkCount)).toBe(1);
+ await page.locator('[data-library-category=updates]').click();
+ await expect(page.locator('#main .empty h2')).toHaveText('还有剧集待检查');
+ await page.evaluate(()=>window.releaseUpdate());
+ await expect(page.locator('.watchlist-item')).toHaveCount(1);
+ await expect(page.locator('.watchlist-actions')).toHaveText('有更新');
+ expect(await page.evaluate(()=>window.checkCount)).toBe(1);
+});
