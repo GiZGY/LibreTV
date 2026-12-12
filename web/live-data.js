@@ -98,6 +98,18 @@
     }
     return names.size===1?[...names][0]:query;
   }
+  async function resolveSearchTitle(query,known,signal){
+    const value=sourceTitle(query,known);
+    if(value!==query||!/^[a-z]{3,12}$/i.test(query)||!window.OpenStreamTitleForms)return value;
+    const term=query.toLowerCase();
+    if(known.some(film=>titleTier(film,term)<4))return query;
+    try{
+      const budget=AbortSignal.any([signal,AbortSignal.timeout(2200)]);
+      const {items}=await catalogRequest({kind:'initials',title:term},budget);
+      if(items.length===1&&allowed(items[0])&&initials(items[0].title,term))return items[0].title;
+    }catch{if(signal.aborted)throw signal.reason;}
+    return query;
+  }
   const allowed = item => {
     if(window.OpenStreamContent?.trailerItem(item))return false;
     const title=String(item.vod_name||item.title||item.name||'').replace(/<[^>]*>/g,'').trim();
@@ -352,5 +364,5 @@
     const state=catalogState.get(url.href)||{};
     return {items,rawCount:data.data.length,hasNext:data.data.length===20,total:null,...state};
   }
-  window.LiveData = { json, proxied, image, sources, detail, firstDetail, recommend, discover, discoverTMDB, homeShelf, suggestTitles, lookupTMDB, detailTMDB, relatedTMDB, subjectMetadata, resolveEpisode, parseLines, safeURL, text, allowed, titleMatcher, compareTitles, sourceTitle, foldTitle };
+  window.LiveData = { json, proxied, image, sources, detail, firstDetail, recommend, discover, discoverTMDB, homeShelf, suggestTitles, lookupTMDB, detailTMDB, relatedTMDB, subjectMetadata, resolveEpisode, parseLines, safeURL, text, allowed, titleMatcher, compareTitles, sourceTitle, resolveSearchTitle, foldTitle };
 })();

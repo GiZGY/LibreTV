@@ -170,6 +170,40 @@ test('search suggestions and Enter agree on traditional titles and known pinyin 
   expect(await page.evaluate(()=>window.lastQuery)).toEqual('甄嬛传');
  }
 });
+test('cold pinyin resolves a unique catalogue term once, without steering ambiguous or English searches',async({page})=>{
+ const lookups=[];
+ await page.route('**/api/catalog/tmdb?**',route=>{
+  const params=new URL(route.request().url()).searchParams;
+  if(params.get('kind')==='initials'){
+   const key=params.get('title');lookups.push(key);
+   if(key==='abc')return route.abort();
+   const terms={zhz:['甄嬛传'],zzx:['蜘蛛侠','猪猪侠']};
+   return route.fulfill({json:{items:(terms[key]||[]).map(title=>({title}))}});
+  }
+  const items=params.get('title')==='甄嬛传'?[{id:'tv:71',provider:'tmdb',title:'甄嬛传',year:'2011',type_name:'电视剧'}]:[];
+  return route.fulfill({json:{items}});
+ });
+ await page.goto('/#home');
+ await page.evaluate(()=>{
+  window.received=[];
+  OpenStreamStreamingSearch.runStreamingSearch=async({query,onSourceDone,onUpdate})=>{
+   window.received.push(query);
+   const results=query==='甄嬛传'?[{vod_id:71,source_code:'qa',type_name:'电视剧',vod_name:query,vod_year:'2011'}]:[];
+   onSourceDone({status:'ready'});onUpdate({results});return {results};
+  };
+ });
+ await page.locator('#search').click();const input=page.locator('#command-input');await input.fill('ZHZ');
+ await expect(page.getByRole('option',{name:/甄嬛传/})).toBeVisible();
+ await input.press('Enter');
+ await expect(page.locator('#live-results h3')).toHaveText(['甄嬛传']);
+ for(const q of ['zzx','Alien','abc']){
+  await page.evaluate(q=>location.hash='search/'+q,q);
+  await expect.poll(()=>page.evaluate(()=>window.received.at(-1))).toBe(q);
+ }
+ expect(lookups.filter(q=>q==='zhz')).toHaveLength(1);
+ expect(lookups).toContain('zzx');
+});
+
 test('recent episode order appears only on covered television catalogues; movies retain their own sort',async({page})=>{
  const seen=[];
  await page.route('**/api/catalog/tmdb?**',route=>{

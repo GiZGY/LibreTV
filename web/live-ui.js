@@ -465,7 +465,9 @@
     const typeSelect=document.querySelector('[data-search-filter="type"]');typeSelect.value=filters.type;
     const cacheKey=JSON.stringify([query,data.sources()]),cached=recentSearchViews.get(cacheKey);
     if(cached&&Date.now()-cached.time<300000){addFilms(cached.ids.map(id=>films.find(f=>f.id===id)).filter(Boolean),false);$('#search-progress').textContent='“'+query+'” · '+cached.ids.length+' 部影片';return;}
-    const result=await searchFilms(data.sourceTitle(query,films),signal,items=>{if(token!==generation)return;addFilms(items);$('#search-progress').textContent=`“${query}” · ${itemsById.size} 部影片，正在补充线路…`;});
+    const resolved=await data.resolveSearchTitle(query,films,signal);
+    if(signal.aborted||token!==generation)return;
+    const result=await searchFilms(resolved,signal,items=>{if(token!==generation)return;addFilms(items);$('#search-progress').textContent=`“${query}” · ${itemsById.size} 部影片，正在补充线路…`;});
     if(token!==generation)return;
     const accepted=result.results.filter(data.allowed);addFilms(accepted);const count=itemsById.size;
     if(count){recentSearchViews.set(cacheKey,{time:Date.now(),ids:[...itemsById.keys()]});if(recentSearchViews.size>8)recentSearchViews.delete(recentSearchViews.keys().next().value);}

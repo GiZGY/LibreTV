@@ -229,7 +229,8 @@ function renderCommand() {
       if(!current())return;
       const items=localItems();
       if(items.length&&!local.length)paint(items);
-      const resolved=window.LiveData.sourceTitle?.(query,films)||query;
+      const resolved=await window.LiveData.resolveSearchTitle(query,films,controller.signal);
+      if(!current())return;
       const titles=await window.LiveData.suggestTitles(resolved,controller.signal,!items.length);
       if(!current())return;
       const key=(name,year,type)=>JSON.stringify([name,String(year||''),type]),seen=new Set(items.map(i=>key(i.label,i.film.year,i.film.type)));
