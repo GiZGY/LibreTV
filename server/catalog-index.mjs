@@ -22,6 +22,16 @@ export function catalogDatabase(env=process.env,{intervals=false}={}){
 }
 
 export function indexQuery(query,intervals=false){
+  return compileIndex(query,intervals,false);
+}
+
+// Only the offline writer can select an unpublished pin.
+export function draftIndexQuery(query){
+  if(!query.revision)throw fail(409,'缺少待发布版本');
+  return compileIndex(query,true,true);
+}
+
+function compileIndex(query,intervals,draft){
   const normalized=catalogQuery({...query,kind:'discover',page:'1'});
   const page=Number(query.page??1),size=Number(query.pageSize??40);
   if(!Number.isSafeInteger(page)||page<1||page>100000||![20,40].includes(size))throw fail(400,'分页参数无效');
@@ -48,7 +58,7 @@ export function indexQuery(query,intervals=false){
   values.push(size,(page-1)*size);
   return {page,size,values,text:`WITH r AS (
     SELECT id,published_at,coverage${intervals?",COALESCE((cursor->>'root')::bigint,id) AS root":''} FROM catalog_revisions
-    WHERE status='ready' ${intervals?'AND available':''} AND ($1::bigint IS NULL OR id=$1::bigint)
+    WHERE status='${draft?'draft':'ready'}' ${intervals?'AND available':''} AND ($1::bigint IS NULL OR id=$1::bigint)
     ORDER BY id DESC LIMIT 1
   ), matched AS MATERIALIZED (
     SELECT e.revision,e.media,e.tmdb_id,e.release_date,e.score,e.votes,e.popularity
