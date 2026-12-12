@@ -13,6 +13,36 @@ test('existing favorite and history removal, clear, undo and reload preserve the
  await page.goto('/#history');await expect(page.locator('.history-item')).toHaveCount(2);await page.locator('[data-action=remove-history]').first().click();await expect(page.locator('.history-item')).toHaveCount(1);await page.locator('[data-action=undo]').click();await expect(page.locator('.history-item')).toHaveCount(2);page.once('dialog',dialog=>dialog.accept());await page.locator('[data-action=clear-history]').click();await expect(page.locator('.history-item')).toHaveCount(0);await page.locator('[data-action=undo]').click();await expect(page.locator('.history-item')).toHaveCount(2);await page.reload();await expect(page.locator('.history-item')).toHaveCount(2);expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('openstream_live_favorites')).sort())).toEqual(['film-review-a','film-review-b']);
 });
 
+test('offline history undo keeps newer records, original episode progress and its deadline',async({page,context})=>{
+ await seed(page);
+ await page.clock.install();
+ await page.goto('/#history');
+ const remove=page.locator('[data-action=remove-history]').first();
+ await expect(remove).toBeVisible();
+ await context.setOffline(true);
+ try{
+  const state=()=>page.evaluate(()=>{const {history,progress}=OpenStreamLocalData.snapshot().data;return {history,progress};});
+  const before=await state();
+  await remove.click();
+  expect((await state()).history).toEqual(['film-review-b']);
+  await page.evaluate(()=>{
+   const snap=OpenStreamLocalData.snapshot();
+   snap.data.progress['film-review-b'].position=33;
+   OpenStreamLocalData.applyBackup(snap,{mode:'replace',fromSync:true});
+  });
+  await page.locator('[data-action=undo]').click();
+  const after=await state();
+  expect(after.history).toEqual(before.history);
+  expect(after.progress['film-review-a']).toEqual(before.progress['film-review-a']);
+  expect(after.progress['film-review-b'].position).toBe(33);
+  await remove.click();
+  await page.clock.fastForward(11000);
+  await expect(page.locator('#toast.visible [data-action=undo]')).toHaveCount(0);
+  await page.evaluate(()=>document.querySelector('[data-action=undo]')?.click());
+  expect((await state()).history).toEqual(['film-review-b']);
+ }finally{await context.setOffline(false);}
+});
+
 test('existing search shortcuts, recent terms, arrow selection, Enter and Escape retain their keyboard behavior',async({page})=>{
  await seed(page);await page.goto('/#home');await page.locator('#search').focus();await page.keyboard.press('Control+k');await expect(page.locator('#command')).toBeVisible();await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');await expect(page.locator('#command-input')).toHaveValue('审查');await page.keyboard.press('Escape');await expect(page.locator('#command')).toBeHidden();await expect(page.locator('#search')).toBeFocused();
  await page.locator('.nav-toggle').focus();await page.keyboard.press('/');await expect(page.locator('#command')).toBeVisible();await page.locator('#command-input').fill('审查');await page.keyboard.press('ArrowDown');await expect(page.locator('#command-input')).toHaveAttribute('aria-activedescendant',/suggestion-/);await page.keyboard.press('ArrowUp');await expect(page.locator('[role=option][aria-selected=true]')).toHaveCount(1);await page.keyboard.press('Enter');await expect(page.locator('#command')).toBeHidden();await expect(page).toHaveURL(/#detail\/film-review-[ab]$/);await expect(page.locator('.detail-content h1')).toHaveText(/审查[甲乙]/);
