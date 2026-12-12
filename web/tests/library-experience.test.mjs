@@ -18,3 +18,24 @@ test('search keeps existing nodes stable while streaming, and controls do not is
 test('automatic refresh is single-flight, patches only progress, and respects leaving the page',async()=>{const{api,context,tick}=fixture();context.location.hash='#library';let release,calls=0,renders=0;context.render=()=>renders++;const pending=api.refreshWatchlist(async()=>{calls++;await new Promise(r=>release=r);return 5;});await api.refreshWatchlist(async()=>calls++);release();await pending;assert.equal(calls,1);assert.equal(renders,0);tick(30*60000+1);context.location.hash='#history';await api.refreshWatchlist(async()=>calls++);assert.equal(calls,1);});
 test('favorite markup shares poster cards without manual refresh, category form or playback-verification copy',()=>{const{api}=fixture();const markup=api.libraryMarkup();assert.match(markup,/poster-grid watchlist-grid/);assert.match(markup,/poster-card watchlist-item/);assert.doesNotMatch(markup,/data-refresh-watchlist|data-watchlist-category|playability-note|尚未/);});
 test('favorite resume is inline with progress and updates keep their own row',()=>{const{api,context}=fixture();context.historyMetadata['film-a'].completed=false;context.historyMetadata['film-a'].position=50;context.updatedEpisodeLink=()=>'<a class="text-button">有更新</a>';const markup=api.libraryMarkup();assert.match(markup,/watchlist-position[\s\S]*看到 50[\s\S]*watchlist-resume[\s\S]*>继续<\/a><\/span><\/div><div class="watchlist-actions">/);assert.doesNotMatch(markup,/>继续观看<\/a>/);});
+test('caught up is not completed; only an explicit final count stops regular refresh',async()=>{
+ const {api,context,tick}=fixture(),f=context.films[0];context.location.hash='#library';
+ context.historyMetadata[f.id].episode=3;
+ assert.equal(api.category(f),'watching');
+ assert.match(api.libraryMarkup(),/已追平/);
+ let calls=0;const check=async()=>{calls++;return f.episodes};
+ await api.refreshWatchlist(check);assert.equal(calls,1);tick(1800001);
+ f.finalEpisodes=3;f.seriesCheckedAt=context.Date.now();
+ assert.equal(api.category(f),'completed');await api.refreshWatchlist(check);assert.equal(calls,1);
+ f.episodes=4;
+ assert.equal(api.category(f),'watching');await api.refreshWatchlist(check);assert.equal(calls,2);
+ api.setCategory(f.id,'planned');assert.equal(api.category(f),'planned');
+});
+test('known updates lead, but the catalogue array and manual categories stay unchanged',()=>{
+ const {api,context}=fixture();
+ context.favorites.add('film-b');context.newEpisode=f=>f.id==='film-b'?2:0;
+ const html=api.libraryMarkup();
+ assert.ok(html.indexOf('中文电影')<html.indexOf('中文剧集'));
+ assert.match(html,/data-library-category="updates"/);
+ assert.equal(context.films[0].id,'film-a');
+});

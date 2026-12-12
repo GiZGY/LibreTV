@@ -58,6 +58,65 @@ test('eight seconds of genuine current-line recovery cancels late candidate take
  }finally{await release();}
 });
 
+test('a slow address and a stalled decoder share one recovery budget before a playable line',async({page})=>{
+ const pending=[];
+ await page.route('**/media/sample.mp4?line=2&*',route=>{pending.push(route);});
+ try{
+  await open(page);
+  await page.evaluate(()=>{
+   const resolve=LiveData.resolveEpisode;
+   LiveData.resolveEpisode=async(line,...args)=>{
+    if(line.key==='stall:2')await new Promise(done=>setTimeout(done,1800));
+    return resolve(line,...args);
+   };
+   window.__failureAt=performance.now();
+   void LivePlayback.failed(LivePlayback.current());
+  });
+  await expect.poll(()=>current(page),{timeout:12000,intervals:[100]}).toBe('stall:3');
+  expect(pending.length).toBeGreaterThan(0);
+  await expectPlaybackProgress(page,{episode:1,lineKey:'stall:3'});
+  const elapsed=await page.evaluate(()=>Math.round(performance.now()-window.__failureAt));
+  await sampleRealPlayback(page,{episode:1,lineKey:'stall:3',milliseconds:2000});
+  console.log('RECOVERY_MS',elapsed);
+ }finally{for(const route of pending)await route.abort().catch(()=>{});}
+});
+
+test('a connected-again HLS session restores a drained buffer once and respects a later pause',async({page,context})=>{
+ const pending=[];let held=true;
+ await page.route('**/media/sample*.ts',route=>{
+  const n=Number(route.request().url().match(/sample(\d+)\.ts/)[1]);
+  if(held&&n>=3){pending.push(route);return;}
+  return route.continue();
+ });
+ try{
+  await open(page,{mode:'hls'});
+  await page.evaluate(()=>{
+   window.__retries=[];
+   const retry=LivePlayback.retry;
+   LivePlayback.retry=(media,position)=>{window.__retries.push(position);return retry(media,position);};
+  });
+  await context.setOffline(true);
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  const video=page.locator('#watch-player .art-video');
+  await expect.poll(()=>video.evaluate(v=>!v.paused&&v.currentTime>4&&v.readyState<3),{timeout:14000}).toBe(true);
+  const stalledAt=await video.evaluate(v=>v.currentTime);
+  held=false;
+  await context.setOffline(false);
+  await expect.poll(()=>page.evaluate(()=>window.__retries.length)).toBe(1);
+  await expectPlaybackProgress(page,{episode:1,lineKey:'stall:1'});
+  expect(await video.evaluate(v=>v.currentTime)).toBeGreaterThanOrEqual(stalledAt-.5);
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await sampleRealPlayback(page,{episode:1,lineKey:'stall:1',milliseconds:2000,pauseAfter:false});
+  await context.setOffline(true);
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  await video.evaluate(v=>v.pause());
+  await context.setOffline(false);
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(true);
+  await expect(video).toHaveJSProperty('paused',true);
+  expect(await page.evaluate(()=>window.__retries)).toHaveLength(1);
+ }finally{await context.setOffline(false);for(const route of pending)await route.abort().catch(()=>{});}
+});
+
 for(const kind of ['continuous','short','bursty'])test(`controlled ${kind} HLS stalls have bounded recovery and retain real speed`,async({page})=>{
  const pending=[],timers=new Set();let released=false;
  await page.route('**/media/sample.m3u8?**',async route=>{const response=await route.fetch(),original=await response.text(),first=new URL(route.request().url()).searchParams.get('line')==='1';await route.fulfill({response,body:first?original.replace(/(sample\d+\.ts)/g,'$1?fault='+kind):original});});

@@ -13,19 +13,19 @@
  function persist(){try{const {sessions,...data}=state;localStorage.setItem(STORAGE,JSON.stringify(data));return true;}catch{message='浏览器保存空间不足，请先导出备份';errorMessage=true;return false;}}
  function persistRequired(){if(!persist())throw Error('浏览器暂时无法保存设备凭据，请腾出空间后重试');}
  function portableFilm(f){const result={id:f.id,name:f.name};for(const k of ['en','type','genre','catalogProvider'])if(typeof f[k]==='string')result[k]=f[k].slice(0,160);for(const k of ['year','episodes','seasons'])if(f[k]!==undefined&&Number.isSafeInteger(Number(f[k]))&&Number(f[k])>=0)result[k]=Number(f[k]);if(f.catalogId!==undefined&&/^(?:(?:movie|tv):)?\d{1,12}$/.test(String(f.catalogId)))result.catalogId=String(f.catalogId);return result;}
- function mapLocal(){
-  const data=local()?.snapshot().data;if(!data)return{};
+ function mapLocal(changedId){
+  const data=changedId?local().singleProgress(changedId):local()?.snapshot().data;if(!data)return{};
   const films=new Map(data.films.map(f=>[f.id,portableFilm(f)])),records={};
-  for(const key of data.favorites){const film=films.get(key),p=data.progress[key],series=film&&!['电影','纪录片'].includes(film.type)&&film.episodes>1,completed=p&&(p.completed||p.duration>0&&p.position/p.duration>=.99)&&(!series||(p.episode||1)>=film.episodes),status=data.watchlist[key]?.status||(completed?'completed':p?'watching':'planned');if(film)records[tag('favorite',key)]={bucket:'favorite',key,value:{film,status,updatedAt:data.watchlist[key]?.updatedAt||new Date(0).toISOString()}};}
+  for(const key of data.favorites){const film=films.get(key),p=data.progress[key],series=film&&!['电影','纪录片'].includes(film.type)&&film.episodes>1,completed=p&&(p.completed||p.duration>0&&p.position/p.duration>=.99)&&!series,status=data.watchlist[key]?.status||(completed?'completed':p?'watching':'planned');if(film)records[tag('favorite',key)]={bucket:'favorite',key,value:{film,status,updatedAt:data.watchlist[key]?.updatedAt||new Date(0).toISOString()}};}
   for(const key of data.history){const film=films.get(key),p=data.progress[key];if(film&&p)records[tag('progress',key)]={bucket:'progress',key,value:{film,progress:{position:p.position,duration:p.duration,season:p.season,episode:p.episode,watchedAt:p.watchedAt,completed:p.completed===true,totalEpisodes:p.totalEpisodes,...(p.episodeKey?{episodeKey:p.episodeKey}:{}),...(p.completedEpisodes?{completedEpisodes:[...new Set(p.completedEpisodes)].sort()}: {})}}};}
   for(const [key,value]of Object.entries(data.skip))records[tag('skip',key)]={bucket:'skip',key,value};
-  if(state.syncPreferences)records[tag('preferences','selected')]={bucket:'preferences',key:'selected',value:data.preferences};
+  if(!changedId&&state.syncPreferences)records[tag('preferences','selected')]={bucket:'preferences',key:'selected',value:data.preferences};
   return records;
  }
- function capture({seed=false}={}){
+ function capture({seed=false,changedId=null}={}){
   if(!state.credential||!state.approved||!local())return;
   try{
-  const records=mapLocal(),keys=new Set([...Object.keys(state.observed),...Object.keys(records)]);
+  const records=mapLocal(changedId),keys=changedId?Object.keys(records):new Set([...Object.keys(state.observed),...Object.keys(records)]);
   for(const key of keys){
    if(key.startsWith('preferences|')&&!state.syncPreferences)continue;
    const current=records[key],fingerprint=current?stable(current.value):null;
@@ -39,7 +39,9 @@
     if(state.conflicts[key])state.conflicts[key].local=state.dirty[key];
    }
   }
-  state.observed=Object.fromEntries(Object.entries(records).map(([key,value])=>[key,stable(value.value)]));return persist();
+  if(!changedId)state.observed={};
+  for(const [key,value] of Object.entries(records))state.observed[key]=stable(value.value);
+  return persist();
   }catch(error){setMessage(userError(error),true);return false;}
  }
  async function api(action,data={},credential=state.credential){
@@ -92,6 +94,8 @@
  }
  async function sync(){
   if(running)return running;if(!state.enabled||!state.approved||!state.credential||!local())return;
+  // An explicit flush also consumes the pending debounce. A stale timer must not replay a failed write.
+  clearTimeout(scheduled);scheduled=null;
   const epoch=generation;
   running=(async()=>{
    if(!capture())return;
@@ -262,7 +266,7 @@
  document.addEventListener('openstream:data-change',event=>{
   const key=event.detail?.key;
   if(key&&!['all','favorites','history','historyMetadataV2','filmRecords','watchlist','autoplay','motion','darkMode','mobileAutoTheme','playbackRate'].includes(key)&&!key.startsWith('skip_'))return;
-  if(capture()&&Object.keys(state.dirty).some(key=>!state.conflicts[key]))schedule(playingId()?30000:2500);
+  if(capture({changedId:event.detail?.changedId})&&Object.keys(state.dirty).some(key=>!state.conflicts[key]))schedule(playingId()?30000:2500);
  });
  document.addEventListener('pause',event=>{if(event.target.tagName==='VIDEO'&&playingId())schedule(500);},true);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){schedule(500);if(dialog?.open&&(invite||state.pending))poll();}else{clearTimeout(scheduled);scheduled=null;clearTimeout(pollTimer);}});

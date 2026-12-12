@@ -111,3 +111,35 @@ test('isolated interval catalogue: immutable pins, CAS, delete, reinsert, no-op 
     assert.equal((await q('select count(*)::int n from catalog_entries'))[0].n,3);
   }finally{await db.close();}
 });
+test('latest episode sort uses aired regular episodes, not rebuilds, score edits, premieres or specials',async()=>{
+ const {createIntervalStore}=await import('../server/catalog-intervals.mjs');
+ const {latestEpisodeDate}=await import('../server/catalog-refresh.mjs');
+ const db=new PGlite(),q=async(sql,p)=>(await db.query(sql,p)).rows;
+ try{
+  for(const name of ['catalog-schema.sql','catalog-intervals.sql'])await db.exec(await readFile(new URL('../server/'+name,import.meta.url),'utf8'));
+  const store=createIntervalStore(q),full=createSyncStore(q);
+  const entry=(id,date,season=1)=>{
+   const raw={id,name:'样本剧集'+id,genre_ids:[18],vote_count:100,vote_average:7,first_air_date:'2005-04-01',
+    last_episode_to_air:{season_number:season,episode_number:2,air_date:date}};
+   const item=indexEntry(raw,'tv'),air=latestEpisodeDate(raw,'2026-12-10');
+   if(air)item.payload.lastEpisodeDate=air;
+   return item;
+  };
+  const entries=Array.from({length:24},(_,i)=>entry(i+1,i===23?'2026-12-10':'2026-12-08'));
+  entries.push(entry(25,'2026-12-11'),entry(26,'2026-12-10',0),entry(27,'2026-02-30'),entry(28,null));
+  const complete=c=>({...c,queue:[],items:[],complete:true});
+  let base=await full.begin({from:1990,to:2026,today:'2026-12-10'});
+  await full.publish(await full.checkpoint(base,complete(base.cursor),entries));
+  const read=createIndexReader({query:q,intervals:true}),params={type:'电视剧',pageSize:20,sort:'最近更新'};
+  await assert.rejects(read(params),{status:409});await assert.rejects(read({...params,type:'电影'}),{status:400});
+  for(let n=0;n<30;n++){
+   const today=new Date(Date.parse('2026-12-12')+86400000*n).toISOString().slice(0,10);
+   const draft=await store.beginRefresh(today);
+   assert.equal(draft.coverage.episodesReady,n===29);
+   await store.publishRefresh(await store.checkpoint(draft,complete(draft.cursor),[]));
+  }
+  const first=await read(params);assert.equal(first.total,24);assert.equal(first.items[0].id,'tv:24');
+  const second=await read({...params,page:2,revision:first.revision});
+  assert.deepEqual(second.items.map(i=>i.id),['tv:20','tv:21','tv:22','tv:23']);
+ }finally{await db.close();}
+});

@@ -27,3 +27,12 @@ test('only eligible titles reach the shelf and a total outage is not an empty su
   assert.deepEqual((await read([...catalogue(100,1),...invalid])({})).items,catalogue(100,1));
   await assert.rejects(read(invalid)({}),{status:503});
 });
+test('parallel cold shelves share three available upstream slots',async()=>{
+ let running=0,peak=0,calls=0;
+ const home=createHomeCatalog({readPage:async()=>{
+   peak=Math.max(peak,++running);calls++;
+   await new Promise(resolve=>setImmediate(resolve));running--;return {items:catalogue(0)};
+ }});
+ const result=await Promise.all([home({}),home({type:'电视剧'})]);
+ assert.equal(calls,5);assert.equal(peak,3);assert.ok(result.every(s=>s.items.length));
+});

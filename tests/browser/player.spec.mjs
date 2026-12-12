@@ -32,6 +32,18 @@ test('full UI: manual, natural-ended, outro and line switch inherit real speed',
  await page.locator('video').evaluate(v=>{v.currentTime=v.duration-4.8;});await nextReady(page,4);await speed(page,{pauseAfter:false});
  await page.getByText('播放线路',{exact:false}).first().click();await page.locator('[data-live-line="1"]').click();await expect(page.locator('[data-live-line="1"]')).toHaveAttribute('aria-pressed','true');await expectPlaybackProgress(page,{episode:4,lineKey:'qa:2'});await speed(page);
 });
+for(const rate of [1,1.5,2])test('manual next preserves measured '+rate+'× playback',async({page})=>{
+ await openPlayer(page);
+ const panel=page.locator('.fine-speed');
+ await panel.locator('summary').click();
+ await panel.locator('[data-rate="'+rate+'"]').click();
+ await expect(page.locator('video')).toHaveJSProperty('playbackRate',rate);
+ await panel.locator('summary').click();
+ await page.locator('#watch-player .player-next-episode').click();
+ await expect(page.locator('.episodes .active')).toHaveText('2');
+ const sample=await sampleRealPlayback(page,{episode:2,rate});
+ console.log(JSON.stringify({project:test.info().project.name,rate,ratio:sample.ratio,frames:sample.decodedFrames}));
+});
 test('media reload after position restoration keeps actual speed',async({page})=>{
  await openPlayer(page);await page.locator('video').evaluate(v=>v.load());await expectMediaFrame(page);await speed(page,{start:true});
 });

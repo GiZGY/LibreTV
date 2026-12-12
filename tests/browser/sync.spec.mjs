@@ -53,8 +53,20 @@ test('two independent devices explicitly pair, continue progress, resolve offlin
   expect(await pageB.evaluate(()=>OpenStreamDeviceSync.status.conflicts)).toBe(0);await pageB.unroute('**/api/sync/device');
   await pageA.getByRole('button',{name:'立即同步',exact:true}).click();await expect.poll(()=>pageA.evaluate(()=>OpenStreamLocalData.snapshot().data.progress['film-syncshow']?.position)).toBe(29);
   // Pause A's network synchronization, then move both devices from the same baseline.
-  await pageA.locator('[data-sync=enabled]').uncheck();await localData(pageA,{progress:{[film.id]:{...progress,position:40,watchedAt:'2026-11-06T04:00:00.000Z'}}});
+  await pageA.locator('[data-sync=enabled]').uncheck();
+  await pageA.getByRole('button',{name:'关闭设备同步',exact:true}).click();
+  if(await pageA.locator('#settings').isVisible())await pageA.getByRole('button',{name:'完成',exact:true}).click();
+  await pageA.evaluate(()=>location.hash='history');
+  await expect(pageA.locator('.history-item')).toHaveCount(1);
+  const older=pageA.locator('.history-older:not([open]) summary');
+  if(await older.count())await older.click();
+  await pageA.locator('[data-action=remove-history]').click();
+  await expect(pageA.locator('.history-item')).toHaveCount(0);
   await localData(pageB,{progress:{[film.id]:{...progress,position:30,watchedAt:'2026-11-06T03:00:00.000Z'}}});await pageB.getByRole('button',{name:'立即同步',exact:true}).click();
+  await pageA.locator('[data-action=undo]').click();
+  expect(await pageA.evaluate(()=>OpenStreamLocalData.snapshot().data.progress['film-syncshow']?.position)).toBe(29);
+  await openSync(pageA);
+  await localData(pageA,{progress:{[film.id]:{...progress,position:40,watchedAt:'2026-11-06T04:00:00.000Z'}}});
   await pageA.locator('[data-sync=enabled]').check();await pageA.getByRole('button',{name:'立即同步',exact:true}).click();await expect(pageA.getByRole('button',{name:'使用同步记录',exact:true})).toBeVisible();
   await pageA.getByRole('button',{name:'使用同步记录',exact:true}).click();await expect.poll(()=>pageA.evaluate(()=>OpenStreamLocalData.snapshot().data.progress['film-syncshow']?.position)).toBe(30);
   expect(await pageA.evaluate(()=>OpenStreamDeviceSync.status.conflicts)).toBe(0);

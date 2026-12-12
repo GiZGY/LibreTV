@@ -119,6 +119,35 @@ async function beginDelayedNext(page,fixture){
  await page.locator('[data-nav="home"]').click();await expect.poll(()=>page.evaluate(()=>LivePlayback.current())).toBe(null);
 }
 
+for(const disable of [false,true])test('next-episode bridge address is '+(disable?'cancelled on opt-out':'reused without fetching video in advance'),async({page})=>{
+ const requests=[];
+ page.on('request',req=>{const url=new URL(req.url());if(url.hostname==='media.openstream.test'&&url.searchParams.get('episode')==='2')requests.push(req.url());});
+ const fixture=await bridgeFixture(page),second=()=>fixture.calls.filter(call=>call.id===filmA&&call.episode===2);
+ try{
+  const checkbox=page.getByRole('checkbox',{name:'自动连播',exact:true});
+  await checkbox.check();
+  await page.locator('#watch-player video').evaluate(v=>{v.currentTime=v.duration-16;});
+  await expect.poll(()=>second().length).toBe(1);
+  if(disable){
+   await checkbox.uncheck();
+   await expect.poll(()=>fixture.failed.some(url=>new URL(url).searchParams.get('episode')==='1')).toBe(true);
+   fixture.release();
+  }else{
+   fixture.release();
+   await expect.poll(()=>page.evaluate(()=>window.__qaResolve.finished.some(x=>x.index===1&&!x.aborted))).toBe(true);
+  }
+  expect(requests).toHaveLength(0);
+  expect(await page.evaluate(()=>LivePlayback.current().episode)).toBe(1);
+  if(disable)await page.locator('#watch-player .player-next-episode').click();
+  else await page.locator('#watch-player video').evaluate(v=>{v.currentTime=v.duration-.45;});
+  await expect.poll(()=>page.evaluate(()=>LivePlayback.current()?.episode)).toBe(2);
+  await moving(page,{episode:2});
+  expect(second()).toHaveLength(disable?2:1);
+  expect(requests.length).toBeGreaterThan(0);
+  expect(fixture.errors).toEqual([]);
+ }finally{fixture.release();}
+});
+
 test('cancelled network episode resolution can retry without old media, history or rate taking ownership',async({page})=>{
  const fixture=await bridgeFixture(page);
  try{

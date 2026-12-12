@@ -137,3 +137,10 @@ test('filtered opt-in preserves legacy API and uses logical 40-item pages',async
  assert.equal(first.items.length,40);assert.equal(second.items.length,36);assert.equal(second.hasNext,false);
  assert.equal(new Set([...first.items,...second.items].map(x=>x.id)).size,76);
 });
+test('only an explicit ended or cancelled series with a real episode count is terminal',()=>{
+ const parsed=catalogQuery({kind:'detail',id:'tv:55'});
+ for(const [status,count,value] of [['Ended',20,20],['Canceled',4,4],['Returning Series',5,0],['Ended',0,0]]){
+  const {item}=normalizeDetail({id:55,name:'一部剧',first_air_date:'2025-01-01',status,number_of_episodes:count},parsed);
+  assert.equal(item.finalEpisodes,value);
+ }
+});

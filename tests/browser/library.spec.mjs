@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 const prefix='openstream_live_';
-async function seed(page){await page.addInitScript(()=>{const p='openstream_live_',film=(id,name,type='电视剧',episodes=5)=>({id,name,type,episodes,seasons:1,year:'2024',genre:'剧情',rating:'8',catalogProvider:'',candidatesComplete:true});localStorage.setItem(p+'filmRecords',JSON.stringify([film('film-library1','继续观看测试长片名用于检查窄屏信息布局'),film('film-library2','已经看完的电影','电影',1)]));localStorage.setItem(p+'favorites',JSON.stringify(['film-library1','film-library2']));localStorage.setItem(p+'history',JSON.stringify(['film-library1','film-library2']));localStorage.setItem(p+'historyMetadataV2',JSON.stringify({'film-library1':{position:20,duration:120,episode:2,season:1,totalEpisodes:4,watchedAt:'2026-11-06T00:00:00Z'},'film-library2':{position:120,duration:120,episode:1,completed:true,watchedAt:'2026-11-05T00:00:00Z'}}));localStorage.setItem(p+'autoplay','false');localStorage.setItem(p+'availabilityRecoveryV1','true');localStorage.setItem('openstream_live_muted','true');localStorage.setItem('openstream_live_volume','0');});}
+async function seed(page){await page.addInitScript(()=>{if(localStorage.getItem('seeded-library'))return;localStorage.setItem('seeded-library','1');const p='openstream_live_',film=(id,name,type='电视剧',episodes=5)=>({id,name,type,episodes,seasons:1,year:'2024',genre:'剧情',rating:'8',catalogProvider:'',candidatesComplete:true});localStorage.setItem(p+'filmRecords',JSON.stringify([film('film-library1','继续观看测试长片名用于检查窄屏信息布局'),film('film-library2','已经看完的电影','电影',1)]));localStorage.setItem(p+'favorites',JSON.stringify(['film-library1','film-library2']));localStorage.setItem(p+'history',JSON.stringify(['film-library1','film-library2']));localStorage.setItem(p+'historyMetadataV2',JSON.stringify({'film-library1':{position:20,duration:120,episode:2,season:1,totalEpisodes:4,watchedAt:new Date().toISOString()},'film-library2':{position:120,duration:120,episode:1,completed:true,watchedAt:new Date(Date.now()-86400000).toISOString()}}));localStorage.setItem(p+'autoplay','false');localStorage.setItem(p+'availabilityRecoveryV1','true');localStorage.setItem('openstream_live_muted','true');localStorage.setItem('openstream_live_volume','0');});}
 test('home shows one minimal resume notice and closing preserves all history across navigation and reload',async({page})=>{await seed(page);await page.goto('/#home');await expect(page.locator('.continue-notice')).toHaveCount(1);await expect(page.locator('.continue-notice')).toContainText('第 2 集');await expect(page.locator('.continue-notice img,.continue-notice [role="progressbar"]')).toHaveCount(0);await expect(page.locator('.continue-notice')).not.toContainText('0:20 / 2:00');const before=await page.evaluate(()=>({history:localStorage.getItem('openstream_live_history'),progress:localStorage.getItem('openstream_live_historyMetadataV2'),favorites:localStorage.getItem('openstream_live_favorites')}));await page.getByRole('button',{name:'关闭继续观看提醒',exact:true}).click();await expect(page.locator('.continue-notice')).toHaveCount(0);await page.evaluate(()=>location.hash='history');await expect(page.locator('.history-item')).toHaveCount(2);await page.evaluate(()=>location.hash='home');await expect(page.locator('.continue-notice')).toHaveCount(0);await page.reload();await expect(page.locator('.continue-notice')).toHaveCount(0);expect(await page.evaluate(()=>({history:localStorage.getItem('openstream_live_history'),progress:localStorage.getItem('openstream_live_historyMetadataV2'),favorites:localStorage.getItem('openstream_live_favorites')}))).toEqual(before);});
 test('entering favorites auto-checks once, reuses thirty-minute results and never replaces poster nodes',async({page})=>{
  await seed(page);await page.goto('/#history');
@@ -171,7 +171,7 @@ test('large favorites check only visible titles and serialize requests instead o
 async function preloadFixture(page,count=30){
  await page.addInitScript(count=>{
   const p='openstream_live_',records=Array.from({length:count},(_,i)=>({id:'film-preload'+i,name:'预加载影片'+i,type:'电视剧',episodes:10,year:'2024',catalogProvider:'tmdb',catalogId:'tv:'+(9000+i),candidatesComplete:true}));
-  localStorage.setItem(p+'filmRecords',JSON.stringify(records));localStorage.setItem(p+'favorites',JSON.stringify(records.map(f=>f.id)));localStorage.setItem(p+'history',JSON.stringify(records.map(f=>f.id)));localStorage.setItem(p+'historyMetadataV2',JSON.stringify(Object.fromEntries(records.map((f,i)=>[f.id,{position:2620,duration:3000,episode:3,season:1,totalEpisodes:9,watchedAt:new Date(Date.UTC(2026,10,7,0,i)).toISOString()}]))));localStorage.setItem(p+'muted','true');localStorage.setItem(p+'volume','0');
+  localStorage.setItem(p+'filmRecords',JSON.stringify(records));localStorage.setItem(p+'favorites',JSON.stringify(records.map(f=>f.id)));localStorage.setItem(p+'history',JSON.stringify(records.map(f=>f.id)));localStorage.setItem(p+'historyMetadataV2',JSON.stringify(Object.fromEntries(records.map((f,i)=>[f.id,{position:2620,duration:3000,episode:3,season:1,totalEpisodes:9,watchedAt:new Date(Date.now()-(count-i)*60000).toISOString()}]))));localStorage.setItem(p+'muted','true');localStorage.setItem(p+'volume','0');
  },count);
  let details=0,images=0,active=0,peak=0;
  await page.route('**/api/catalog/tmdb?kind=detail*',async route=>{details++;peak=Math.max(peak,++active);const id=new URL(route.request().url()).searchParams.get('id');await new Promise(r=>setTimeout(r,15));active--;await route.fulfill({json:{item:{id,title:'预加载影片',year:'2024',type_name:'电视剧',cover:'https://image.tmdb.org/t/p/w500/prewarm-'+id.replace(':','-')+'.svg'}}});});
@@ -206,8 +206,56 @@ test('inline continue remains reachable in narrow touch, tablet dark and reduced
   }
  }finally{await ctx.close();}
 });
-test('failed home metadata preloads use a thirty-minute negative cache and keep history intact',async({page})=>{
+test('failed home metadata preloads back off during immediate navigation and keep history intact',async({page})=>{
  await preloadFixture(page,2);let failed=0;await page.route('**/api/catalog/tmdb?kind=detail*',route=>{failed++;return route.fulfill({status:503,json:{error:'unavailable'}});});
  await page.goto('/#home');await expect.poll(()=>failed).toBe(2);await expect.poll(()=>page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('openstream_live_posterRefresh')||'{}')).length)).toBe(2);
  await page.evaluate(()=>location.hash='history');await expect(page.locator('.history-item')).toHaveCount(2);await page.clock.install();await page.clock.fastForward(10000);expect(failed).toBe(2);expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('openstream_live_history')).length)).toBe(2);
+});
+test('an offline poster retries once on reconnect without replacing the card or polling',async({page})=>{
+ const stats=await preloadFixture(page,1);let failures=0;
+ await page.route('**/api/catalog/tmdb?kind=detail*',route=>{
+  if(!failures++)return route.fulfill({status:503,json:{}});
+  return route.fallback();
+ });
+ await page.goto('/#history');
+ await expect.poll(()=>page.evaluate(()=>!!localStorage.getItem('openstream_live_posterRefresh'))).toBe(true);
+ await page.evaluate(()=>{window.firstCard=document.querySelector('.history-item');window.dispatchEvent(new Event('online'));});
+ await expect.poll(()=>stats().details,{timeout:2500}).toBe(1);
+ await expect.poll(()=>page.locator('.history-item img').first().evaluate(i=>i.complete&&i.naturalWidth>0&&i.src.includes('prewarm-'))).toBe(true);
+ expect(await page.evaluate(()=>{window.dispatchEvent(new Event('online'));return window.firstCard===document.querySelector('.history-item');})).toBe(true);
+ expect(failures).toBe(2);
+});
+test('updates lead on entry; a caught-up series stays under watching until its finale is confirmed',async({page})=>{
+ await seed(page);await page.goto('/#about');
+ await page.evaluate(()=>{
+  LiveLibrary.checkUpdates=async f=>f.episodes;
+  films.reverse();location.hash='library';
+ });
+ const cards=page.locator('.watchlist-item');
+ await expect(cards.first()).toHaveAttribute('data-watchlist-id','film-library1');
+ await page.locator('[data-library-category=updates]').click();await expect(cards).toHaveCount(1);
+ await page.evaluate(()=>{
+  const p=historyMetadata['film-library1'];Object.assign(p,{position:120,episode:5,totalEpisodes:5,completed:true});
+ });
+ await page.locator('[data-library-category=watching]').click();await expect(cards).toHaveCount(1);
+ await expect(cards.first().locator('.watchlist-position')).toContainText('已追平');
+ await page.evaluate(()=>Object.assign(films.find(f=>f.id==='film-library1'),{finalEpisodes:5,seriesCheckedAt:Date.now()}));
+ await page.locator('[data-library-category=completed]').click();await expect(cards).toHaveCount(2);
+ await page.locator('[data-library-category=updates]').click();await expect(cards).toHaveCount(0);
+});
+test('filtering while the first episode check is in flight never mistakes unknown for no update',async({page})=>{
+ await seed(page);await page.goto('/#about');
+ await page.evaluate(()=>{
+  const f=films.find(f=>f.id==='film-library1');f.episodes=4;
+  window.checkCount=0;
+  LiveLibrary.checkUpdates=async f=>{window.checkCount++;await new Promise(resolve=>window.releaseUpdate=resolve);f.episodes=6;return 6;};
+  location.hash='library';
+ });
+ await expect.poll(()=>page.evaluate(()=>window.checkCount)).toBe(1);
+ await page.locator('[data-library-category=updates]').click();
+ await expect(page.locator('#main .empty h2')).toHaveText('还有剧集待检查');
+ await page.evaluate(()=>window.releaseUpdate());
+ await expect(page.locator('.watchlist-item')).toHaveCount(1);
+ await expect(page.locator('.watchlist-actions')).toHaveText('有更新');
+ expect(await page.evaluate(()=>window.checkCount)).toBe(1);
 });

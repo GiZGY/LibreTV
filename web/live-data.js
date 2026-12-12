@@ -45,14 +45,70 @@
     } catch { return ''; }
   };
   // A source can return matches from its synopsis, tags or cast. Those are not title matches.
-  const foldTitle=value=>text(value).normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]+/gu,'');
+  let charMap;
+  const simplify=value=>{
+    const forms=window.OpenStreamTitleForms;
+    if(!forms)return value;
+    charMap ||= new Map(forms.from.split('').map((c,i)=>[c,forms.to[i]]));
+    return value.replace(/[\u4e00-\u9fff]/g,c=>charMap.get(c)||c);
+  };
+  const foldTitle=value=>simplify(text(value).normalize('NFKC').toLowerCase().replace(/[\p{P}\p{Z}\s]+/gu,''));
+  function initials(title,term){
+    const forms=window.OpenStreamTitleForms;
+    if(!forms||!/^[a-z]{3,12}$/.test(term))return false;
+    const parts=[title,...title.split(/[·:：]/)];
+    return parts.some(part=>{
+      const name=foldTitle(part);
+      if(name.length!==term.length||!/^[\u4e00-\u9fff]+$/.test(name))return false;
+      return [...name].every((c,i)=>forms.letters[c.charCodeAt(0)-0x4e00]===term[i]||
+        (c==='传'&&i===name.length-1&&term[i]==='z'));
+    });
+  }
+  function titleTier(item,term){
+    if(!term)return 4;
+    const titles=[item.vod_name,item.title,item.original_title,item.name,item.en].filter(Boolean),names=titles.map(foldTitle);
+    if(names.includes(term))return 0;
+    if(String(item.vod_sub||item.aliases||'').split(/[,，、/|；;]/).some(alias=>alias&&foldTitle(alias)===term))return 1;
+    if(names.some(name=>name.includes(term)))return 2;
+    if(titles.some(title=>initials(title,term)))return 3;
+    return 4;
+  }
   function titleMatcher(query){
     const term=foldTitle(query);
-    return item=>{
-      if(!term)return false;
-      if([item.vod_name,item.title,item.original_title,item.name,item.en].some(value=>value&&foldTitle(value).includes(term)))return true;
-      return String(item.vod_sub||'').split(/[,，、/|；;]/).some(alias=>alias&&foldTitle(alias)===term);
-    };
+    return item=>titleTier(item,term)<4;
+  }
+  function compareTitles(query){
+    const term=foldTitle(query),ranks=new WeakMap();
+    function score(item){
+      if(!ranks.has(item))ranks.set(item,titleTier(item,term));
+      return ranks.get(item);
+    }
+    const year=item=>Number(String(item.year||item.vod_year||'').match(/^\d{4}$/)?.[0]||0);
+    return (a,b)=>score(a)-score(b)||year(b)-year(a)||String(a.name||a.title||a.vod_name||'').localeCompare(String(b.name||b.title||b.vod_name||''),'zh-CN')||String(a.id||'').localeCompare(String(b.id||''));
+  }
+  function sourceTitle(query,known){
+    const term=foldTitle(query);
+    if(!/^[a-z]{3,12}$/.test(term))return simplify(query);
+    const names=new Set();
+    for(const film of known){
+      const tier=titleTier(film,term);
+      if(tier<3)return query;
+      if(tier===3&&film.name)names.add(film.name);
+      if(names.size>1)return query;
+    }
+    return names.size===1?[...names][0]:query;
+  }
+  async function resolveSearchTitle(query,known,signal){
+    const value=sourceTitle(query,known);
+    if(value!==query||!/^[a-z]{3,12}$/i.test(query)||!window.OpenStreamTitleForms)return value;
+    const term=query.toLowerCase();
+    if(known.some(film=>titleTier(film,term)<4))return query;
+    try{
+      const budget=AbortSignal.any([signal,AbortSignal.timeout(2200)]);
+      const {items}=await catalogRequest({kind:'initials',title:term},budget);
+      if(items.length===1&&allowed(items[0])&&initials(items[0].title,term))return items[0].title;
+    }catch{if(signal.aborted)throw signal.reason;}
+    return query;
   }
   const allowed = item => {
     if(window.OpenStreamContent?.trailerItem(item))return false;
@@ -232,7 +288,8 @@
     const replies=await Promise.allSettled(['电影','电视剧'].map(type=>catalogRequest({kind:'lookup',title,type},signal)));
     const matches=titleMatcher(title);
     const titles=replies.flatMap(reply=>reply.status==='fulfilled'?reply.value.items.filter(allowed).filter(matches).slice(0,6):[]);
-    if(titles.length||!includeSources||signal.aborted)return titles;
+    const partial=replies.some(r=>r.status==='rejected');
+    if(titles.length||!includeSources||signal.aborted)return Object.assign(titles.sort(compareTitles(title)),{state:partial?'partial':'ready'});
     // A catalogue miss is not a source miss. Reuse the full search adapter's first-page cache.
     await window.HumanAccess?.ensure();
     if(signal.aborted)return [];
@@ -240,7 +297,9 @@
     const budget=AbortSignal.any([signal,AbortSignal.timeout(2500)]);
     const batches=await Promise.allSettled(plan.map(({sourceKey})=>window.OpenStreamSourceAdapter.search(sourceKey,title,{}, {maxPages:1,signal:budget})));
     const hits=batches.flatMap(r=>r.status==='fulfilled'?(r.value.list||[]).filter(allowed).filter(matches):[]);
-    return window.OpenStreamResultAggregator.aggregateResults(hits,plan).slice(0,6).map(item=>({title:text(item.vod_name),year:item.vod_year,type_name:item.type_name,sourceItem:item}));
+    const suggestions=window.OpenStreamResultAggregator.aggregateResults(hits,plan).sort(compareTitles(title)).slice(0,6).map(item=>({title:text(item.vod_name),year:item.vod_year,type_name:item.type_name,sourceItem:item}));
+    const failed=batches.every(r=>r.status==='rejected'||!Array.isArray(r.value?.list));
+    return Object.assign(suggestions,{state:failed&&replies.every(r=>r.status==='rejected')?'failed':partial||failed?'partial':'ready'});
   }
   async function lookupTMDB(f,signal){
     const result=await catalogRequest({kind:'lookup',title:f.name,type:f.type},signal);
@@ -305,5 +364,5 @@
     const state=catalogState.get(url.href)||{};
     return {items,rawCount:data.data.length,hasNext:data.data.length===20,total:null,...state};
   }
-  window.LiveData = { json, proxied, image, sources, detail, firstDetail, recommend, discover, discoverTMDB, homeShelf, suggestTitles, lookupTMDB, detailTMDB, relatedTMDB, subjectMetadata, resolveEpisode, parseLines, safeURL, text, allowed, titleMatcher, foldTitle };
+  window.LiveData = { json, proxied, image, sources, detail, firstDetail, recommend, discover, discoverTMDB, homeShelf, suggestTitles, lookupTMDB, detailTMDB, relatedTMDB, subjectMetadata, resolveEpisode, parseLines, safeURL, text, allowed, titleMatcher, compareTitles, sourceTitle, resolveSearchTitle, foldTitle };
 })();

@@ -27,9 +27,14 @@ export function createHomeCatalog({readPage,readIndex,sharedCache=null,now=Date.
       const params={type,genre,minRating:6.5};
       try{
         const featured=type==='电影'&&genre==='全部';
-        const [one,two,recent]=await Promise.all([
-          readPage({...params,sort:'精选',page:1}),readPage({...params,sort:'精选',page:2}),
-          featured?readPage({...params,sort:'最新上映',minRating:7,page:1}):{items:[]}
+        // Keep one upstream slot free for television even on a cold homepage.
+        const popular=async()=>{
+          const one=await readPage({...params,sort:'精选',page:1});
+          const two=await readPage({...params,sort:'精选',page:2});
+          return [one,two];
+        };
+        const [[one,two],recent]=await Promise.all([
+          popular(),featured?readPage({...params,sort:'最新上映',minRating:7,page:1}):{items:[]}
         ]);
         const hot=ranked([...one.items,...two.items],day);
         const fresh=ranked(recent.items,day).filter(item=>Number(item.rate)>=7);

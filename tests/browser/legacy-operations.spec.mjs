@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
-async function seed(page){await page.addInitScript(()=>{if(localStorage.getItem('legacy-review-seeded'))return;const p='openstream_live_',film=(id,name)=>({id,name,type:'电影',episodes:1,seasons:1,year:2024,genre:'剧情',rating:8,length:'60秒',director:'—',cast:'—',description:'',cover:'',candidatesComplete:true,lines:[{key:id+':line',sourceKey:'qa',name:'测试线路',health:'fast',episodes:[{name:'正片',url:'/media/sample.mp4?f='+id}]}]});localStorage.setItem(p+'filmRecords',JSON.stringify([film('film-review-a','审查甲'),film('film-review-b','审查乙')]));localStorage.setItem(p+'favorites',JSON.stringify(['film-review-a','film-review-b']));localStorage.setItem(p+'history',JSON.stringify(['film-review-a','film-review-b']));localStorage.setItem(p+'historyMetadataV2',JSON.stringify(Object.fromEntries(['film-review-a','film-review-b'].map((id,i)=>[id,{position:10+i,duration:60,episode:1,season:1,watchedAt:'2026-11-06T00:00:00Z'}]))));localStorage.setItem(p+'recentQueries',JSON.stringify(['审查']));localStorage.setItem(p+'darkMode','false');localStorage.setItem(p+'mobileAutoTheme','false');localStorage.setItem(p+'availabilityRecoveryV1','true');localStorage.setItem(p+'muted','true');localStorage.setItem('legacy-review-seeded','true');});}
+async function seed(page){await page.addInitScript(()=>{if(localStorage.getItem('legacy-review-seeded'))return;const p='openstream_live_',film=(id,name)=>({id,name,type:'电影',episodes:1,seasons:1,year:2024,genre:'剧情',rating:8,length:'60秒',director:'—',cast:'—',description:'',cover:'',candidatesComplete:true,lines:[{key:id+':line',sourceKey:'qa',name:'测试线路',health:'fast',episodes:[{name:'正片',url:'/media/sample.mp4?f='+id}]}]});localStorage.setItem(p+'filmRecords',JSON.stringify([film('film-review-a','审查甲'),film('film-review-b','审查乙')]));localStorage.setItem(p+'favorites',JSON.stringify(['film-review-a','film-review-b']));localStorage.setItem(p+'history',JSON.stringify(['film-review-a','film-review-b']));localStorage.setItem(p+'historyMetadataV2',JSON.stringify(Object.fromEntries(['film-review-a','film-review-b'].map((id,i)=>[id,{position:10+i,duration:60,episode:1,season:1,watchedAt:new Date(Date.now()-i*60000).toISOString()}]))));localStorage.setItem(p+'recentQueries',JSON.stringify(['审查']));localStorage.setItem(p+'darkMode','false');localStorage.setItem(p+'mobileAutoTheme','false');localStorage.setItem(p+'availabilityRecoveryV1','true');localStorage.setItem(p+'muted','true');localStorage.setItem('legacy-review-seeded','true');});}
 async function preference(page){await page.getByRole('button',{name:'偏好设置',exact:true}).click();await expect(page.locator('#settings')).toBeVisible();}
 
 test('existing manual theme, preference state, reload and navigation controls remain coherent',async({page})=>{
@@ -11,6 +11,36 @@ test('existing manual theme, preference state, reload and navigation controls re
 test('existing favorite and history removal, clear, undo and reload preserve their records',async({page})=>{
  await seed(page);await page.goto('/#library');await expect(page.locator('.watchlist-item')).toHaveCount(2);await page.locator('.watchlist-item [data-action=favorite]').first().click();await expect(page.locator('.watchlist-item')).toHaveCount(1);await page.locator('[data-action=undo-favorite]').click();await expect(page.locator('.watchlist-item')).toHaveCount(2);
  await page.goto('/#history');await expect(page.locator('.history-item')).toHaveCount(2);await page.locator('[data-action=remove-history]').first().click();await expect(page.locator('.history-item')).toHaveCount(1);await page.locator('[data-action=undo]').click();await expect(page.locator('.history-item')).toHaveCount(2);page.once('dialog',dialog=>dialog.accept());await page.locator('[data-action=clear-history]').click();await expect(page.locator('.history-item')).toHaveCount(0);await page.locator('[data-action=undo]').click();await expect(page.locator('.history-item')).toHaveCount(2);await page.reload();await expect(page.locator('.history-item')).toHaveCount(2);expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('openstream_live_favorites')).sort())).toEqual(['film-review-a','film-review-b']);
+});
+
+test('offline history undo keeps newer records, original episode progress and its deadline',async({page,context})=>{
+ await seed(page);
+ await page.clock.install();
+ await page.goto('/#history');
+ const remove=page.locator('[data-action=remove-history]').first();
+ await expect(remove).toBeVisible();
+ await context.setOffline(true);
+ try{
+  const state=()=>page.evaluate(()=>{const {history,progress}=OpenStreamLocalData.snapshot().data;return {history,progress};});
+  const before=await state();
+  await remove.click();
+  expect((await state()).history).toEqual(['film-review-b']);
+  await page.evaluate(()=>{
+   const snap=OpenStreamLocalData.snapshot();
+   snap.data.progress['film-review-b'].position=33;
+   OpenStreamLocalData.applyBackup(snap,{mode:'replace',fromSync:true});
+  });
+  await page.locator('[data-action=undo]').click();
+  const after=await state();
+  expect(after.history).toEqual(before.history);
+  expect(after.progress['film-review-a']).toEqual(before.progress['film-review-a']);
+  expect(after.progress['film-review-b'].position).toBe(33);
+  await remove.click();
+  await page.clock.fastForward(11000);
+  await expect(page.locator('#toast.visible [data-action=undo]')).toHaveCount(0);
+  await page.evaluate(()=>document.querySelector('[data-action=undo]')?.click());
+  expect((await state()).history).toEqual(['film-review-b']);
+ }finally{await context.setOffline(false);}
 });
 
 test('existing search shortcuts, recent terms, arrow selection, Enter and Escape retain their keyboard behavior',async({page})=>{

@@ -1,3 +1,4 @@
+import {createInitialsReader} from '../../server/catalog-initials.mjs';
 import {createHomeCatalog} from '../../server/home-catalog.mjs';
 import {createCatalogService} from '../../server/tmdb-catalog.mjs';
 import {isRequestAuthenticated,isPublicAccess} from '../../server/auth-session.mjs';
@@ -10,6 +11,7 @@ const sharedCache=process.env.VERCEL==='1'?getCache({namespace:'openstream-tmdb-
 const discover=createCatalogService({sharedCache,...options});
 const legacy=createIndexReader({sharedCache});
 const versioned=createIndexReader({sharedCache,intervals:true,query:(...args)=>catalogDatabase(process.env,{intervals:true})(...args)});
+const initials=createInitialsReader({sharedCache,query:(...args)=>catalogDatabase(process.env,{intervals:true})(...args)});
 const indexed=options?.indexReader||(params=>{
   const next=process.env.CATALOG_INTERVAL_ENABLED==='1';
   if(!next&&Number(params.revision)>=intervalIdFloor)throw Object.assign(new Error('目录已更新，请重新筛选'),{status:410});
@@ -27,7 +29,11 @@ return async function handler(req,res){
   try{
     const params=req.query||{};
     const useIndex=process.env.CATALOG_INDEX_ENABLED==='1'&&(!params.kind||['discover','browse'].includes(params.kind));
-    const data=await (params.kind==='home'?home:useIndex?indexed:discover)(params);
+    let data;
+    if(params.kind==='initials'){
+      const enabled=process.env.CATALOG_INDEX_ENABLED==='1'&&process.env.CATALOG_INTERVAL_ENABLED==='1';
+      data=enabled?await initials(params):{items:[]};
+    }else data=await (params.kind==='home'?home:useIndex?indexed:discover)(params);
     if(humanConfig().enabled){res.setHeader('Cache-Control','private, max-age=300');res.setHeader('Vercel-CDN-Cache-Control','no-store');}
     if(publicAccess&&!humanConfig().enabled){res.setHeader('Cache-Control','public, max-age=300');res.setHeader('Vercel-CDN-Cache-Control','public, s-maxage=3600, stale-while-revalidate=86400');}
     if(params.kind==='home'){

@@ -13,12 +13,16 @@ export function createIntervalStore(query){
     async beginRefresh(today=new Date().toISOString().slice(0,10)){
       const [draft]=await query("SELECT id::text,version,cursor,coverage FROM catalog_revisions WHERE status='draft'");
       if(draft){if(!draft.cursor.root||draft.cursor.mode!=='delta')throw fail(409,'完整目录尚未发布');return draft;}
-      const [base]=await query("SELECT id::text,coverage,cursor FROM catalog_revisions WHERE status='ready' AND available ORDER BY id DESC LIMIT 1");
+      const [base]=await query("SELECT id::text,coverage,cursor FROM catalog_revisions WHERE status='ready' AND available ORDER BY catalog_revisions.id DESC LIMIT 1");
       if(!base)throw fail(503,'完整目录尚未发布');
       const cursor=refreshCursor(base,today);if(!cursor)return null;
       await full.capacity();cursor.root=base.cursor.root||base.id;
-      cursor.items=await query(`SELECT e.media,e.tmdb_id::float8 AS id FROM catalog_entries e WHERE ${live} AND mod(e.tmdb_id,30)=$3 ORDER BY e.media,e.tmdb_id`,[cursor.root,base.id,Math.floor(Date.parse(today)/86400000)%30]);
-      const coverage={...base.coverage,to:Number(today.slice(0,4)),through:cursor.through};
+      const shard=Math.floor(Date.parse(today)/86400000)%30;
+      cursor.items=await query(`SELECT e.media,e.tmdb_id::float8 AS id FROM catalog_entries e WHERE ${live} AND mod(e.tmdb_id,30)=$3 ORDER BY e.media,e.tmdb_id`,[cursor.root,base.id,shard]);
+      // No second sweep: only advertise episode sorting after every daily shard
+      // has completed at least once with the enriched TV detail payload.
+      const episodeShards=(base.coverage.episodeShards||0)|(1<<shard);
+      const coverage={...base.coverage,to:Number(today.slice(0,4)),through:cursor.through,episodeShards,episodesReady:episodeShards===0x3fffffff};
       const rows=await query(`INSERT INTO catalog_revisions(coverage,cursor)
         SELECT $1::jsonb,$2::jsonb WHERE $3::bigint=(SELECT max(id) FROM catalog_revisions WHERE status='ready' AND available)
         ON CONFLICT(status) WHERE status='draft' DO NOTHING RETURNING id::text,version,cursor,coverage`,[JSON.stringify(coverage),JSON.stringify(cursor),base.id]);

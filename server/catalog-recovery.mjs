@@ -22,7 +22,7 @@ async function manifest(q,id){
     FROM catalog_entries e WHERE revision=$1::bigint GROUP BY media,year ORDER BY media,year`,[id]);
 }
 export async function verifyStage(q,today=new Date().toISOString().slice(0,10)){
-  const [source]=await q("SELECT id::text,coverage,cursor,version FROM catalog_revisions ORDER BY id DESC LIMIT 1");
+  const [source]=await q("SELECT id::text,coverage,cursor,version FROM catalog_revisions ORDER BY catalog_revisions.id DESC LIMIT 1");
   if(!source||source.coverage.from!==CATALOG_START_YEAR||source.coverage.to!==Number(source.coverage.through?.slice(0,4))||
     !source.cursor.complete||source.cursor.queue?.length!==0||source.cursor.items?.length!==0||
     source.cursor.mode||source.coverage.through>today||Date.parse(today)-Date.parse(source.coverage.through)>12*86400000)
@@ -43,7 +43,7 @@ export async function importStage({sourceQuery:q,targetQuery:dest,initialize,ver
   const [exists]=await dest("SELECT to_regclass('catalog_v2.catalog_revisions') IS NOT NULL AS yes");
   let previous;
   if(exists.yes){
-    [previous]=await dest("SELECT id::text,status,version,cursor,coverage FROM catalog_revisions ORDER BY id DESC LIMIT 1");
+    [previous]=await dest("SELECT id::text,status,version,cursor,coverage FROM catalog_revisions ORDER BY catalog_revisions.id DESC LIMIT 1");
     if(previous&&(previous.cursor.fingerprint!==fingerprint||previous.cursor.mode!=='import'))throw fail(409,'目标目录已被其他导入占用');
     if(previous?.status==='ready'){
       if(JSON.stringify(await manifest(dest,previous.id))!==JSON.stringify(groups))throw fail(409,'已发布副本校验失败');

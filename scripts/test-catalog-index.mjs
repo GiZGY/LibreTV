@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {catalogDatabase,createIndexReader,indexQuery} from '../server/catalog-index.mjs';
 import {createSyncStore,syncBatch,initialCursor,splitWindow,indexEntry,tmdbSyncRequest} from '../server/catalog-sync.mjs';
+import {createInitialsReader} from '../server/catalog-initials.mjs';
 import {createCatalogHandler} from '../api/catalog/tmdb.mjs';
 
 const db=new PGlite();
@@ -233,4 +234,22 @@ test('batch fills network slots across locally rejected rows; regional fallback 
   assert.deepEqual(captured,['zh-CN','zh-TW']);assert.equal(peak,4);assert.deepEqual(res.entries.map(e=>e.tmdb_id),[1,5,9,13]);assert.equal(res.cursor.complete,true);
   const empty=await syncBatch({state:{cursor},store,maxRequests:12,request:async u=>{assert.equal(u.searchParams.get('language'),'zh-CN');return {results:[mk(77,'Foreign',{vote_average:3})],total_pages:1};}});
   assert.equal(empty.batchRequests,1);assert.equal(empty.entries.length,0);
+});
+
+test('cold initials use the published pool once, not ambiguous, trailer or literal English names',async()=>{
+  const shared=new Map();let now=1,calls=0;
+  const options={sharedCache:{get:key=>shared.get(key),set:(key,value)=>shared.set(key,value)},now:()=>now,query:async(sql)=>{
+    calls++;
+    assert.match(sql,/status='ready' AND available/);
+    assert.match(sql,/LIMIT 3000/);
+    return [{title:'甄嬛传'},{title:'后宫·甄嬛传'},{title:'蜘蛛侠'},{title:'猪猪侠'},{title:'庆余年'},{title:'其他影片',original:'QYN'},{title:'琅琊榜预告片'}];
+  }};
+  const lookup=createInitialsReader(options);
+  await assert.rejects(lookup({title:'zz'}),{status:400});
+  assert.equal(calls,0);
+  const run=title=>lookup({title}).then(result=>result.items.map(item=>item.title));
+  assert.deepEqual(await Promise.all(['zhz','zzx','qyn','lybygp','constructor'].map(run)),[['甄嬛传'],[],[],[],[]]);
+  assert.equal(calls,1);
+  await createInitialsReader(options)({title:'zhz'});assert.equal(calls,1);
+  now+=21600001;await run('zhz');assert.equal(calls,2);
 });

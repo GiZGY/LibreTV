@@ -7,7 +7,9 @@ import os from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
-const entry=await fs.readFile(path.join(root,'public/index.html'),'utf8');
+const uiRoot=process.env.ACCEPTANCE_UI_ROOT?path.resolve(process.env.ACCEPTANCE_UI_ROOT):path.join(root,'public');
+if(path.basename(uiRoot)!=='public')throw Error('Acceptance needs an isolated public build');
+const entry=await fs.readFile(path.join(uiRoot,'index.html'),'utf8');
 if(!entry.includes('live-ui.js?v='))throw Error('Acceptance requires the new UI build; run npm run test:browser without --no-build');
 const media=mkdtempSync(path.join(os.tmpdir(),'openstream-player-'));
 process.on('exit',()=>rmSync(media,{recursive:true,force:true}));
@@ -24,11 +26,11 @@ http.createServer(async(req,res)=>{try{
   res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');
   return res.end(JSON.stringify(u.pathname.includes('/human')?{enabled:false,ready:false,verified:true}:u.pathname.includes('/auth/')?{authenticated:true,configured:false,publicAccess:true}:{items:[],total:0}));
  }
- const base=u.pathname.startsWith('/media/')?media:path.join(root,'public');
+ const base=u.pathname.startsWith('/media/')?media:uiRoot;
  const relative=u.pathname.startsWith('/media/')?u.pathname.slice(7):u.pathname==='/'?'index.html':u.pathname.slice(1);
  const file=path.resolve(base,relative);if(!file.startsWith(base+path.sep))throw Error('path');
  const ref=process.env.ACCEPTANCE_PLAYER_REF;
- const bytes=ref&&/^[a-f0-9]{7,40}$/.test(ref)&&file.endsWith('/player-preview.js')?execFileSync('git',['show',ref+':web/player-preview.js'],{cwd:root}):await fs.readFile(file);res.setHeader('Content-Type',types[path.extname(file)]||'application/octet-stream');res.setHeader('Cache-Control','no-store');
+ const bytes=ref&&/^[a-f0-9]{7,40}$/.test(ref)&&file.endsWith('/player-preview.js')?execFileSync('git',['show',ref+':web/player-preview.js'],{cwd:root}):await fs.readFile(file);res.setHeader('Content-Type',types[path.extname(file)]||'application/octet-stream');res.setHeader('Cache-Control',u.pathname.startsWith('/static/')?'public, max-age=31536000, immutable':'no-store');
  const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
  if(range){const start=Number(range[1]),end=Math.min(bytes.length-1,range[2]?Number(range[2]):bytes.length-1);if(start>end){res.writeHead(416);return res.end();}res.writeHead(206,{'Content-Range':`bytes ${start}-${end}/${bytes.length}`,'Content-Length':end-start+1,'Accept-Ranges':'bytes'});return res.end(bytes.subarray(start,end+1));}
  res.setHeader('Content-Length',bytes.length);res.end(bytes);
