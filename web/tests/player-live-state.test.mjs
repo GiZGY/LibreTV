@@ -22,3 +22,14 @@ test('manual source changes preserve an intentional pause but resume after a fai
 test('loading does not pre-create an episode state before history restoration',()=>{const r=runtime();r.context.historyMetadata.f={episode:3,episodeKey:'s1:e3'};r.api.loading(r.film);assert.deepEqual(Object.keys(r.context.episodeState),[]);});
 test('a continuation resolves the saved key once and retries the same target without advancing twice',()=>{const r=runtime();r.context.historyMetadata.f={episode:2,episodeKey:'s1:e1',completed:true};r.api.queueContinuation('f','next');const intent=r.api.applyContinuation(r.film);assert.equal(r.state.episode,2);r.context.historyMetadata.f={episode:3,episodeKey:'s1:e3'};r.api.applyContinuation(r.film);assert.equal(r.state.episode,2);r.api.ready(intent);r.state.episode=3;assert.equal(r.api.applyContinuation(r.film),null);assert.equal(r.state.episode,3);});
 test('the last completed episode redirects to selection without consuming an extra or a wrong key',()=>{const r=runtime();r.context.historyMetadata.f={episode:3,episodeKey:'s1:e3',completed:true};r.api.queueContinuation('f','next');assert.equal(r.api.applyContinuation(r.film).finished,true);assert.equal(r.context.location.hash,'detail/f');assert.equal(r.context.continuePlayback,false);r.context.historyMetadata.f={episode:3,episodeKey:'s1:e99'};r.api.queueContinuation('f','resume');assert.throws(()=>r.api.applyContinuation(r.film),/记录中的这一集/);});
+test('bridge pre-resolution never opens media, is deduplicated, and cancels on departure or disabled autoplay',async()=>{
+ const {api,context,film}=runtime(),media=api.current(),signals=[];
+ context.window.OpenStreamSourceAdapter={isBridgeSource:()=>true};
+ context.data.resolveEpisode=async(line,index,signal)=>{signals.push(signal);return 'https://fixture.example/next';};
+ await api.prepareNext(media,film);await api.prepareNext(media,film);
+ assert.equal(signals.length,1);assert.equal(context.preparedLine.episodeKey,'s1:e3');
+ api.cancelNext(media);assert.ok(signals[0].aborted);assert.equal(context.preparedLine,null);
+ context.load=()=>false;await api.prepareNext(media,film);assert.equal(signals.length,1);
+ context.load=()=>true;context.window.OpenStreamSourceAdapter.isBridgeSource=()=>false;
+ await api.prepareNext(media,film);assert.equal(signals.length,1);
+});

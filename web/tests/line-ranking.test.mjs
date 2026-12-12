@@ -43,3 +43,17 @@ test('compact routes show current source without internal flags and preserve lin
  assert.match(html,/data-live-line="1" aria-pressed="true"/);
  assert.match(context.routeButtons({lines:[]}),/暂无片源/);
 });
+test('stable playback outranks estimates only for this work and cut, and a failure expires',()=>{
+ const film={id:'show',lines:[{key:'A',health:'fast'},{key:'B',health:'fair'}]};
+ let recent={},time=100000000;
+ const context=vm.createContext({window:{OpenStreamEpisodes:{cut:l=>l.cut||'标准版'}},films:[film],identity:k=>k,Date:{now:()=>time},load:()=>recent,save:(k,v)=>recent=v});
+ vm.runInContext(source.slice(source.indexOf('  function rankedLines('),source.indexOf('  function routeButtons(')),context);
+ const first=(f=film)=>context.rankedLines(f)[0].line.key;
+ const media={filmId:film.id,lineKey:'B'};
+ context.rememberLine(media,false);assert.equal(first(),'B');
+ assert.equal(first({...film,id:'another'}),'A');
+ film.lines[1].cut='加长';assert.equal(first(),'A');delete film.lines[1].cut;
+ context.rememberLine(media,true);assert.equal(first(),'A');
+ film.lines[0].health='slow';assert.equal(first(),'A');
+ time+=1800001;assert.equal(first(),'B');
+});

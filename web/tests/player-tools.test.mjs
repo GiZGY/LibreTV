@@ -88,3 +88,13 @@ test('the current stream keeps proving recovery while an alternative is pending'
  for(let i=0;i<8;i++){a.video.currentTime++;a.watch.arm();a.advance(1000);}
  assert.equal(a.watch.snapshot().recovering,false);assert.equal(a.watch.snapshot().terminal,false);assert.deepEqual(a.counts(),[1,1]);
 });
+test('reconnect has one chance per outage, never resumes a paused, replaced or hidden player',()=>{
+ for(const reason of ['playing','paused','stopped','hidden','changed','userPause','buffered']){
+  const video={paused:reason==='paused',readyState:reason==='buffered'?4:2,currentTime:53,ended:false,seeking:false};
+  const calls=[];
+  const reconnect=tools.createReconnect({video,eligible:()=>!['stopped','hidden','changed'].includes(reason),resume:position=>calls.push(position)});
+  reconnect.offline();
+  if(reason==='userPause')reconnect.cancel();
+  reconnect.online();reconnect.online();assert.deepEqual(calls,reason==='playing'?[53]:[]);
+ }
+});

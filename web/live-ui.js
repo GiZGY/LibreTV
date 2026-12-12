@@ -605,6 +605,7 @@
     const {filmId,lineKey,health}=event.detail||{};
     const film=films.find(f=>f.id===filmId),line=film?.lines?.find(l=>l.key===lineKey);
     if(!line||!['fast','fair','slow'].includes(health))return;
+    if(!event.detail.estimated&&activePlayback?.filmId===filmId&&activePlayback.lineKey===lineKey&&health==='slow')activePlayback.steadyMs=0;
     line.health=health;line.estimated=!!event.detail.estimated;
     if(location.hash!=='#player/'+filmId)return;
     const list=document.querySelector('.watch-source-list');
@@ -613,6 +614,9 @@
       const item=film.lines[Number(button.dataset.liveLine)],dot=button.querySelector('.source-dot');
       if(dot&&item===line){dot.dataset.health=health;dot.title=(line.estimated?'连接响应预估：':'实际播放：')+{fast:'流畅',fair:'一般',slow:'缓慢'}[health];}
     });
+  });
+  document.addEventListener('playback-line-failed',event=>{
+    if(event.detail?.media&&event.detail.media===activePlayback)rememberLine(activePlayback,true);
   });
   const lineProbeCache=new Map();
   let probeQueue=Promise.resolve();
@@ -650,8 +654,29 @@
     }
   }
   function rankedLines(f) {
-    const rank={fast:0,fair:1,unknown:2,slow:3};
-    return (f.lines||[]).map((line,i)=>({line,i})).sort((a,b)=>(rank[a.line.health]??2)-(rank[b.line.health]??2));
+    const rank={fast:0,fair:1,unknown:2,slow:3},now=Date.now();
+    const recent=f.id?load('stableLines',{}):{};
+    const score=line=>{
+      const live=rank[line.health]??2;
+      if(!f.id||!line.key||!line.estimated&&line.health==='slow')return live;
+      const entry=recent[lineIdentity(f,line)];
+      if(!entry||entry.at>now||now-entry.at>=(entry.failed?1800000:86400000))return live;
+      return entry.failed?4:-1;
+    };
+    return (f.lines||[]).map((line,i)=>({line,i,score:score(line)})).sort((a,b)=>a.score-b.score);
+  }
+  function lineIdentity(f,line){
+    return identity([f.id,window.OpenStreamEpisodes?.cut(line)||'标准版',line.sourceKey,line.key].join('|'));
+  }
+  function rememberLine(media,failed){
+    const f=films.find(f=>f.id===media.filmId),line=f?.lines?.find(l=>l.key===media.lineKey);
+    if(!line||media.markedStable&&!failed)return;
+    const recent=load('stableLines',{}),key=lineIdentity(f,line),at=Date.now();
+    if(!recent||typeof recent!=='object'||Array.isArray(recent))return;
+    if(!failed)media.markedStable=true;
+    if(recent[key]?.failed===failed&&at-recent[key].at<300000)return;
+    recent[key]={at,failed};
+    save('stableLines',Object.fromEntries(Object.entries(recent).filter(([,v])=>v?.at>at-86400000).sort((a,b)=>b[1].at-a[1].at).slice(0,80)));
   }
   function routeButtons(f) {
     return `<details class="watch-routes" aria-label="播放线路"><summary class="routes-heading"><span>播放线路 <small>${f.lines.length} 条</small></span><span class="route-current" title="${esc(f.lines[f.lineIndex||0]?.name||'')}">当前 ${esc(f.lines[f.lineIndex||0]?.name||'暂无片源')}</span><span class="route-switch">切换源</span></summary><div class="watch-source-list" aria-label="选择播放线路">${rankedLines(f).map(({line,i})=>`<button class="source-button ${i===(f.lineIndex||0)?'active':''}" data-live-line="${i}" aria-pressed="${i===(f.lineIndex||0)}" ${typeof window!=='undefined'&&window.OpenStreamEpisodes&&OpenStreamEpisodes.indexFor(f,line,episodeFor(f))<0?'disabled title="这条线路没有当前集"':''}><span class="source-dot" data-health="${line.health||'unknown'}" title="${line.estimated?'连接响应预估：':''}${({fast:'流畅',fair:'一般',slow:'缓慢',unknown:'尚未检测'})[line.health||'unknown']}"></span><span>${esc(line.name)}</span></button>`).join('')}</div><p id="route-status" role="status"></p></details>`;
@@ -697,8 +722,8 @@
     metric?.segment('render');
     if(signal.aborted)throw signal.reason;
     const saved=historyMetadata[f.id],savedKey=saved?.episodeKey||window.OpenStreamEpisodes?.legacyKey(f,saved),same=savedKey?key===savedKey:saved?.episode===ordinal;
-    const value={filmId:f.id,lineKey:line.key,url,addressMs:performance.now()-addressStarted,episode:ordinal,season:state.season||1,episodeKey:key,source:line.sourceKey,label:episode.name,cut:window.OpenStreamEpisodes?.cut(line)||'标准版',resume:transfer?.position??(same&&!watchedComplete(saved)?saved?.position:0),resumeDuration:transfer?.duration||saved?.duration||0,resumeRatio:transfer?.ratio??null,switched:!!transfer,autoplay,trigger};
-    continuePlayback=false;playbackTrigger='open';lineTransfer=null;preparedLine=null;return value;
+    const value={filmId:f.id,lineKey:line.key,url,preResolved:!!prepared?.plan,addressMs:performance.now()-addressStarted,episode:ordinal,season:state.season||1,episodeKey:key,source:line.sourceKey,label:episode.name,cut:window.OpenStreamEpisodes?.cut(line)||'标准版',resume:transfer?.position??(same&&!watchedComplete(saved)?saved?.position:0),resumeDuration:transfer?.duration||saved?.duration||0,resumeRatio:transfer?.ratio??null,switched:!!transfer,autoplay,trigger};
+    cancelNext();continuePlayback=false;playbackTrigger='open';lineTransfer=null;preparedLine=null;return value;
   }
   render = async function () {
     const token=++generation;request?.abort();homeFilterController?.abort();request=new AbortController();const {signal}=request;
@@ -746,7 +771,8 @@
         if(page==='detail'){activePlayback=null;$('#main').innerHTML=detail(film);}
         else{
           const hasTarget=line=>window.OpenStreamEpisodes?OpenStreamEpisodes.indexFor(film,line,episodeFor(film))>=0:!!line?.episodes?.[['电影','纪录片'].includes(film.type)?0:episodeFor(film).episode-1];
-          if(!hasTarget(film.lines[film.lineIndex||0])||!film.manualLine&&!activePlayback){const available=rankedLines(film).find(({line})=>hasTarget(line));if(available)film.lineIndex=available.i;}
+          if(!hasTarget(film.lines[film.lineIndex||0])||!film.manualLine&&!activePlayback){const prior=film.lines[film.lineIndex||0],cut=prior&&window.OpenStreamEpisodes?.cut(prior);
+            const available=rankedLines(film).find(({line})=>hasTarget(line)&&(!cut||OpenStreamEpisodes.cut(line)===cut));if(available)film.lineIndex=available.i;}
           metric?.expect(window.OpenStreamEpisodes?.selection(film,episodeFor(film))?.key);
           const nextPlayback=await playback(film,signal,metric);if(token!==generation)return;activePlayback=nextPlayback;
           if(nextPlayback)metric?.bindMedia(nextPlayback,nextPlayback.episodeKey,()=>activePlayback===nextPlayback);else metric?.error('episode_missing');if(activePlayback)Object.assign(activePlayback,{resolveMs:performance.now()-resolveStarted,sourceMs,accessMs});window.LivePlayback?.ready(continuation);
@@ -826,9 +852,38 @@
   }
   const failedPlaybackLines=new Map();
   const overlayNotifiedPlayback=new WeakSet();
+  let nextPlan=null;
+  const navigatorOffline=()=>window.navigator?.onLine===false;
+  function cancelNext(media){
+    if(!nextPlan||media&&nextPlan.media!==media)return;
+    nextPlan.controller.abort();
+    if(preparedLine?.plan===nextPlan)preparedLine=null;
+    nextPlan=null;
+  }
   window.LivePlayback={
     rankedLines,
     current:()=>activePlayback,
+    cancelNext,
+    async prepareNext(media,film){
+      const mapping=window.OpenStreamEpisodes,sleep=window.OpenStreamPlayerTools?.sleep;
+      if(!media||media!==activePlayback||playbackBusy||!mapping||!load('autoplay',true)||document.hidden||sleep?.blocked()||sleep?.applies(media))return cancelNext(media);
+      if(nextPlan?.media===media)return;
+      const line=film.lines?.[film.lineIndex||0];
+      if(!line||line.key!==media.lineKey||!window.OpenStreamSourceAdapter?.isBridgeSource(line.sourceKey))return;
+      const target=mapping.nextOrdinal(film,media),item=target&&mapping.selection(film,{episode:target});
+      if(!item||item.kind!=='episode')return;
+      const index=mapping.indexFor(film,line,item.key);
+      if(index<0||!line.episodes[index]||window.OpenStreamContent?.trailerEpisode(line.episodes[index].name))return;
+      cancelNext();
+      const controller=new AbortController(),plan={media,controller};nextPlan=plan;
+      const signal=AbortSignal.any([controller.signal,request.signal,AbortSignal.timeout(5000)]);
+      try{
+        const url=await data.resolveEpisode(line,index,signal);
+        if(nextPlan===plan&&media===activePlayback&&!signal.aborted&&!sleep?.blocked()&&!sleep?.applies(media)&&load('autoplay',true)){
+          preparedLine={filmId:film.id,lineKey:line.key,episodeKey:item.key,at:Date.now(),plan,url};
+        }
+      }catch{/* Ordinary foreground resolution is still available. */}
+    },
     overlay(media){
       if(!media||media!==activePlayback||overlayNotifiedPlayback.has(media))return false;
       overlayNotifiedPlayback.add(media);
@@ -839,7 +894,7 @@
     loading(film){const state=typeof episodeState==='undefined'?null:episodeState[film.id];playbackBusy=true;failedSelection={filmId:film.id,episode:state?.episode||historyMetadata[film.id]?.episode||1,lineIndex:film.lineIndex||0};document.dispatchEvent(new CustomEvent('playback-loading',{detail:{filmId:film.id}}));},
     ready(continuation){playbackBusy=false;failedSelection=null;if(continuation&&pendingContinuation===continuation)pendingContinuation=null;},
     loadFailed(){playbackBusy=false;},
-    unload(){window.LivePlayback.cancelRecovery(activePlayback);playbackBusy=false;continuePlayback=false;playbackTrigger='open';failedSelection=null;pendingContinuation=null;preparedLine=null;},
+    unload(){cancelNext();window.LivePlayback.cancelRecovery(activePlayback);playbackBusy=false;continuePlayback=false;playbackTrigger='open';failedSelection=null;pendingContinuation=null;preparedLine=null;},
     queueContinuation(filmId,mode='resume',target=null){
       if(!films.some(f=>f.id===filmId)||!['resume','next','target'].includes(mode))return false;
       window.OpenStreamPlayback?.intent({transition:'open',trigger:'manual',expectedKey:mode==='resume'?historyMetadata[filmId]?.episodeKey||null:null});
@@ -877,11 +932,12 @@
       const key=f.id+':'+episodeFor(f).episode;failedPlaybackLines.delete(key);automaticSwitches.delete(key);
       f.manualLine=true;f.lineIndex=index;playbackTrigger='manual';render();return true;
     },
-    retry(media){
+    retry(media,restoreAt){
       if(playbackBusy||(media&&media!==activePlayback))return false;
       const f=films.find(f=>f.id===(media?.filmId||location.hash.split('/')[1]));if(!f)return false;
       const target=failedSelection?.filmId===f.id?failedSelection:null;
       if(target){episodeFor(f).episode=target.episode;f.lineIndex=target.lineIndex;}else{const video=document.querySelector('#watch-player video');if(video)rememberLinePosition(f,video);}
+      if(Number.isFinite(restoreAt)&&restoreAt>=0)lineTransfer={filmId:f.id,episode:media.episode,position:restoreAt,duration:0,ratio:null};
       window.OpenStreamPlayback?.intent({transition:'recovery',trigger:'recovery',expectedKey:window.OpenStreamEpisodes?.selection(f,episodeFor(f))?.key});
       const key=f.id+':'+episodeFor(f).episode;failedPlaybackLines.delete(key);automaticSwitches.delete(key);
       if(window.OpenStreamPlayerTools?.sleep.blocked())OpenStreamPlayerTools.sleep.cancel();continuePlayback=true;playbackTrigger='recovery';failedSelection=null;render();return true;
@@ -889,7 +945,12 @@
     progress(position,duration,filmId){
       if(!activePlayback||activePlayback.filmId!==filmId||!Number.isFinite(duration)||duration<=0)return;
       const stamp=performance.now(),previous=playEvidence.get(activePlayback),video=document.querySelector('#watch-player video');
-      if(!video?.paused&&!video?.seeking&&previous&&stamp-previous.time>=500&&position>previous.position+.2&&(position-previous.position)/((stamp-previous.time)/1000)<4.5)window.OpenStreamLibrary?.availability.record(filmId,'played');
+      if(!video?.paused&&!video?.seeking&&previous&&stamp-previous.time>=500&&position>previous.position+.2&&(position-previous.position)/((stamp-previous.time)/1000)<4.5){
+        window.OpenStreamLibrary?.availability.record(filmId,'played');
+        const elapsed=stamp-previous.time,ratio=(position-previous.position)*1000/elapsed/(video?.playbackRate||1);
+        activePlayback.steadyMs=!document.hidden&&elapsed<8000&&ratio>.8&&ratio<1.2?(activePlayback.steadyMs||0)+elapsed:0;
+        if(activePlayback.steadyMs>=8000)rememberLine(activePlayback,false);
+      }else activePlayback.steadyMs=0;
       playEvidence.set(activePlayback,{time:stamp,position});
       const id=activePlayback.filmId,watching=history[0]===id?history:[id,...history.filter(value=>value!==id)].slice(0,200);
       const season=activePlayback.season||1,completedEpisodes=new Set(historyMetadata[id]?.completedEpisodes||[]);
@@ -908,14 +969,16 @@
     },
     failed(media){
       if(playbackBusy||!media||media!==activePlayback||window.OpenStreamPlayerTools?.sleep.blocked())return;
+      if(navigatorOffline())return;
       if(recoveryTask?.media===media)return recoveryTask.promise;
+      if(media.preResolved){media.preResolved=false;return window.LivePlayback.retry(media);}
       const f=films.find(f=>f.id===media.filmId);if(!f)return;
       const key=f.id+':'+media.episode,failed=failedPlaybackLines.get(key)||new Set();
       if(failed.has(media.lineKey))return;
       failed.add(media.lineKey);failedPlaybackLines.set(key,failed);
       const attempts=automaticSwitches.get(key)||0,controller=new AbortController(),token=generation;
       const signal=request?AbortSignal.any([request.signal,controller.signal]):controller.signal,task={media,controller,promise:null};recoveryTask=task;
-      const current=()=>media===activePlayback&&token===generation&&!signal.aborted&&!document.hidden&&!window.OpenStreamPlayerTools?.sleep.blocked();
+      const current=()=>media===activePlayback&&token===generation&&!signal.aborted&&!document.hidden&&!navigatorOffline()&&!window.OpenStreamPlayerTools?.sleep.blocked();
       task.promise=(async()=>{
        const video=document.querySelector('#watch-player video');let proof={stamp:performance.now(),position:Number(video?.currentTime)||0},healthyMs=0;
        const restored=()=>{const stamp=performance.now(),position=Number(video.currentTime)||0,elapsed=stamp-proof.stamp,delta=position-proof.position,expected=elapsed/1000*(Number(video.playbackRate)||1);if(elapsed<=0)return;healthyMs=!video.paused&&!video.seeking&&elapsed<2500&&delta>=expected*.65&&delta<=expected*2+1?healthyMs+elapsed:0;proof={stamp,position};if(healthyMs>=8000&&current()){window.LivePlayback.cancelRecovery(media);document.dispatchEvent(new CustomEvent('playback-restored',{detail:{filmId:f.id}}));}};
@@ -929,7 +992,7 @@
          if(!current()||checked>=3)break;
          const {line}=candidate,index=window.OpenStreamEpisodes?OpenStreamEpisodes.indexFor(f,line,media.episodeKey||episodeFor(f)):media.episode-1;
          if(index<0||!line.episodes?.[index]||window.OpenStreamContent?.trailerEpisode(line.episodes[index].name)||/花絮/.test(line.episodes[index].name||''))continue;
-         const deadline=AbortSignal.any([signal,AbortSignal.timeout(6500)]);checked++;
+         const deadline=AbortSignal.any([signal,AbortSignal.timeout(5000)]);checked++;
          try{
           const url=await data.resolveEpisode(line,index,deadline);if(!current())return false;
           if(addresses.has(url)){failed.add(line.key);continue;}addresses.add(url);
@@ -939,6 +1002,7 @@
          }catch{if(!current())return false;failed.add(line.key);}
         }
         if(!current())return false;
+        document.dispatchEvent(new CustomEvent('playback-line-failed',{detail:{media}}));
         if(!next){window.OpenStreamLibrary?.availability.record(f.id,'failed');document.querySelector('#watch-player video')?.pause();document.dispatchEvent(new CustomEvent('playback-failed',{detail:{filmId:f.id}}));toast('播放暂时失败，请重试或换一条线路');return false;}
         if(automaticSwitches.size>=100)automaticSwitches.delete(automaticSwitches.keys().next().value);automaticSwitches.set(key,attempts+1);
         if(video)LivePlayback.progress(video.currentTime,video.duration,f.id);
