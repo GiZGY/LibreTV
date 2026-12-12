@@ -27,7 +27,7 @@
   const position=Number(record.position)||0;
   const completed=watchedComplete(record),update=updatedEpisodeLink(f);
   const label=!completed?'看到 '+playbackTime(position):!isSeries(f)||finalSeries(f)&&lastEpisode(f,record)?'已看完':lastEpisode(f,record)?'已追平':'本集已看完';
-  return `<div class="watchlist-progress">${episode?`<span class="watchlist-episode">${esc(episode)} · </span>`:''}<span class="watchlist-position"><span>${esc(label)}</span><a class="text-button watchlist-resume" href="#player/${f.id}" data-action="resume-history" data-id="${f.id}">${completed?'重看':'继续'}</a></span></div>${update?`<div class="watchlist-actions">${update}</div>`:''}`;
+  return `<div class="watchlist-progress">${episode?`<span class="watchlist-episode">${esc(episode)}<span class="watchlist-divider"> · </span></span>`:''}<span class="watchlist-position"><span>${esc(label)}</span><a class="text-button watchlist-resume" href="#player/${f.id}" data-action="resume-history" data-id="${f.id}">${completed?'重看':'继续'}</a></span></div>${update?`<div class="watchlist-actions">${update}</div>`:''}`;
  }
  function watchlistCard(f){return card(f).replace('class="poster-card"',`class="poster-card watchlist-item" data-watchlist-id="${f.id}"`).replace(/<\/article>$/,`<div class="watchlist-detail">${progressMarkup(f)}</div></article>`);}
  function eligible(f,choices){
