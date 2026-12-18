@@ -35,9 +35,30 @@
             button.addEventListener('click', undo); notice.append(label, button); host.appendChild(notice);
             noticeTimer = setTimeout(clearNotice, 8000);
         }
-        function recover() {
-            const attempt = pending; clearRecovery();
-            if (!attempt || disposed || remote() || !sameSource()) return;
+        function finishSeek() {
+            if (!pending || video.seeking || video.readyState < 2 ||
+                !(video.currentTime > pending.to + 0.15 || (video.ended && pending.to === video.duration))) return false;
+            lastUndo = pending;
+            clearRecovery();
+            skips++;
+            notify();
+            return true;
+        }
+        function recover(event) {
+            const attempt = pending;
+            if (!attempt || disposed || remote() || !sameSource() || !enabled()) { clearRecovery(); return; }
+            if (!video.error && event?.type !== 'error') {
+                if (finishSeek()) return;
+                // WebKit may still be fetching the first post-break segment.
+                // Give a loading seek one grace period, never a retry loop.
+                if (!attempt.extended && video.networkState === 2 && (video.seeking || video.readyState < 2 || attempt.buffering) &&
+                    !video.paused && Math.abs(video.currentTime - attempt.to) <= 1) {
+                    attempt.extended = true;
+                    recoveryTimer = setTimeout(recover, 6000);
+                    return;
+                }
+            }
+            clearRecovery();
             suspended = true; clearNotice();
             // Do not pull the viewer back after a manual seek away from this boundary.
             if (Math.abs(video.currentTime - attempt.to) <= 1 && seekable(attempt.from)) {
@@ -47,10 +68,7 @@
         function tick() {
             if (disposed || suspended || !sameSource() || remote() || !enabled()) return;
             if (pending) {
-                if (!video.seeking && video.readyState >= 2 &&
-                    (video.currentTime > pending.to + 0.15 || (video.ended && pending.to === video.duration))) {
-                    clearRecovery();
-                }
+                finishSeek();
                 return;
             }
             if (video.paused || video.seeking || video.ended) return;
@@ -65,9 +83,9 @@
                 const id = `${range.ruleId}:${range.start}`;
                 if (excluded.has(id) || video.currentTime < range.start || video.currentTime >= range.end - 0.05 || !seekable(range.end)) continue;
                 const attempt = { from: video.currentTime, to: range.end };
-                excluded.add(id); pending = attempt; lastUndo = attempt;
+                clearNotice(); lastUndo = null;
+                excluded.add(id); pending = attempt;
                 try { video.currentTime = range.end; } catch (_) { clearRecovery(); suspended = true; return; }
-                skips++; notify();
                 recoveryTimer = setTimeout(recover, 6000);
                 break;
             }
@@ -76,7 +94,12 @@
         function seeking() {
             if (pending && Math.abs(video.currentTime - pending.to) > 1) cancel();
         }
-        const handlers = { timeupdate: tick, ended: tick, seeking,
+        // AVFoundation can report seeked and HAVE_FUTURE_DATA several seconds
+        // before its first frame advances beyond a discontinuity.
+        function progress() {
+            if (pending && video.networkState === 2) pending.buffering = true;
+        }
+        const handlers = { timeupdate: tick, ended: tick, seeking, progress,
             pause: cancel, error: recover, emptied: cancel,
             webkitcurrentplaybacktargetiswirelesschanged: cancel };
         for (const [event, handler] of Object.entries(handlers)) video.addEventListener(event, handler);

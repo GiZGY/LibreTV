@@ -1,62 +1,88 @@
 [
   {
-    "reviewedAt": "2026-09-22T08:24:20.518Z",
-    "expiresAt": "2026-09-23T08:24:21.518Z",
+    "reviewedAt": "2026-12-18T13:09:50.585Z",
+    "expiresAt": "2027-01-17T12:49:52.515Z",
     "resources": [
       {
-        "urlSha256": "4fbbed98911f142e98bae5d1db3234ed087d4a459a849076ac2896c55be113b5",
-        "bodySha256": "1448667b119b628ef2f5766b0f69cc64f5b0bc83f776685a70a94382729719a6",
-        "maxBytes": 321015
-      },
-      {
-        "urlSha256": "86588df106a8066fec64e36729d6a0b27bcb783fb6188a2324702c2a00487ba8",
-        "bodySha256": "0590f5a31a77bbda81420100df91f40b172a5dcddbcc38620512da0409bda58c",
-        "maxBytes": 930976
-      },
-      {
-        "urlSha256": "e10b2ef706c6267617664bf0224c09760e7a347885389adff0315f9787140673",
-        "bodySha256": "6b91d2a34fc3e142dd4d2d4962d6f14837f4b1e0862093678124c9a515c235c7",
-        "maxBytes": 533356
-      },
-      {
-        "urlSha256": "2eedb8d3698c952048301f4c900d4bc2649eb95717fcd7a1b6ae56e3cb0e4dee",
-        "bodySha256": "469bead0a8c736562cf3a3164cec3f62e4337529562b044a0988a80c8adf0585",
-        "maxBytes": 544824
-      },
-      {
-        "urlSha256": "cbb11d6c03ee3e1d65e7207d29e01ef4046e83dc8da10a926a433624277dade9",
-        "bodySha256": "e0ad58fe48cf821b37cc4d1f9b5940cc6203458171a0e253e608c53a1ff992b2",
-        "maxBytes": 1267496
-      },
-      {
-        "urlSha256": "89075c1c2f9ec620a460801cf290ab4d34fa14fe74b2428159344a1a5a9e4c3a",
-        "bodySha256": "1e54ae33953aad607ba3387e0ebc5b290a6bd0959f4f2728341d4b275f1ffd60",
-        "maxBytes": 914056
-      },
-      {
-        "urlSha256": "def6d3d824fd3f9cf0d6b7525d0bf61017c622f0c7bec9bb34e45e1b1744d271",
-        "bodySha256": "ab84dbb3dba161d1b9dfa0f15e4ef183467c082ebe7cdaf07adf159d0387b57d",
-        "maxBytes": 930976
-      },
-      {
-        "urlSha256": "24fe35c25d7af1ab466076c9eb91c29f931e4285f6b319888960b16a37faccab",
-        "bodySha256": "900f1f4a55685023510fd7d15938bf7cf7c43135903d603b72839ffe03b76a9d",
-        "maxBytes": 709512
-      },
-      {
-        "urlSha256": "3467bf66cf5f46c6d5e8d938f29cb3b93488b02cd358440dba1d02190fca6129",
-        "bodySha256": "d496d1669704693a0e6b8e8352cd17e393efcca263aea98dc1bee42a9b5c4ea5",
-        "maxBytes": 890744
-      },
-      {
-        "urlSha256": "712f7c87be97c1f0dc12196d6ffe8b2d1e45274351cbf915569229d29ff252e4",
-        "bodySha256": "dd9980776a30adc7fb23c164a7f2cb693d4f32a0788adf92645321cf531c8baf",
-        "maxBytes": 661008
-      },
-      {
-        "urlSha256": "be3e357520de724fb09974072d4bec21eaee018edc23723ff0fb50cd344eed11",
-        "bodySha256": "1afbf5d128e9aa31bf2861a77a06a8fe30e94515801975f899173ce9fa2da9f9",
+        "urlSha256": "d694d98bb4215b9dbf2107811cfbfb2036f998e7e62ece503306378f47efa93b",
+        "bodySha256": "0aaaf33077b2e76e31487e69eb98d75529fcfdd75a65aa99852f96f57ea046a6",
         "maxBytes": 99
+      },
+      {
+        "urlSha256": "78c06f96d4c51bfff4beacb705b6267adf86a687219b92b25aebe2560f7f4bf4",
+        "bodySha256": "6ede476dccfd2bdeb2fed2c9264b974cca106eee4c358327813b0053b5b5b2eb",
+        "maxBytes": 340311
+      },
+      {
+        "urlSha256": "6ba1a5f964a4babb22f416210dd4350130d509872fec325e1e520072600e363f",
+        "bodySha256": "9306fa38c8904e848c7a07e7480760a4342fca2bc5510cdb47db39a8b1663ab6",
+        "maxBytes": 929472
+      },
+      {
+        "urlSha256": "dc58a29a7dd5d6e2e5d514822ac819fd8fbc809bc498de4bdd409f65cc9fd6a4",
+        "bodySha256": "f0d59c3a8c7deeccea5b8e0754721e255ac30ea307c380098b48706e517d3f19",
+        "maxBytes": 535800
+      },
+      {
+        "urlSha256": "39139b306ee90e966f62fb5e008db48ee3bec7359a53d4dc904a91f5797f44b9",
+        "bodySha256": "fb1c51cbd4a453396275af7bff1cbefeab497ae08b3ac1287c6dc2ee2e3dc3a3",
+        "maxBytes": 546140
+      },
+      {
+        "urlSha256": "608bb6d888105b4a4a93dfb6429baf412b8707fefdc3eec4bf666dfed4557cb1",
+        "bodySha256": "b772d6591d1715aa66516b710206787396f6951b3c910bbbbd15509279b86557",
+        "maxBytes": 1272948
+      },
+      {
+        "urlSha256": "5f195f5eaaffc51d213a5a94ad4db86e49968ae4ba67785d5a47825bed81f226",
+        "bodySha256": "b1b8c2d72e8771db0f887160f62914c0a4341720ecbf23204230630b0027a256",
+        "maxBytes": 919320
+      },
+      {
+        "urlSha256": "87cff2e49792cbb8fac2e487ae04b0d1697f8dfaf543340ce2c16a64d7f9dacc",
+        "bodySha256": "b3f0fa1367362da34524af9df5937a16eed799594d6d0883153463b2004832c4",
+        "maxBytes": 929284
+      },
+      {
+        "urlSha256": "2a9f9f2d34820a29dfe8e1cc94d2d2b973500372dda6d0f2549435b77b2550ad",
+        "bodySha256": "a205609bc98491e877b8ef48750b3da7791a79ed08f747d74c37f55ecf4c2195",
+        "maxBytes": 701992
+      },
+      {
+        "urlSha256": "71ffd3811e9c16419eef59708131ba97a1d9ed9edfc27cc54fd0cba844dcac82",
+        "bodySha256": "8a64f4adc55c41f0fd206ece9d45347a310f463ae4227ee976b6455094a1a7f7",
+        "maxBytes": 899016
+      },
+      {
+        "urlSha256": "c839e7b690f08a64fb1e2a45ffcadd6505ca8b24e924b7f7ebd0aefd561a5d14",
+        "bodySha256": "3c93cc1f03f29a46c6514a22f423d80741b2f171c3414cc4fb79dd8f09d07ed0",
+        "maxBytes": 649728
+      }
+    ]
+  },
+  {
+    "reviewedAt": "2026-12-18T13:13:40.249Z",
+    "expiresAt": "2027-01-17T12:56:44.991Z",
+    "resources": [
+      {
+        "urlSha256": "6a4cdab0f6138e4f579bf85f8a2d603de88a3dab74060a4fb4a75520de2e100b",
+        "bodySha256": "d0b55cf7bcc6e0abecd210d3312993503204a8e8ddadabdcc1d20c08e0e80556",
+        "maxBytes": 23964
+      },
+      {
+        "urlSha256": "a018e6d46289e2800e509112ce717ac47f974a2872a9f3fb0432c6860380eee4",
+        "bodySha256": "14e68ac0ffae75133f39ddd4b9ff21b277992e2eb5856aab3f74338f8266d9d5",
+        "maxBytes": 1780360
+      },
+      {
+        "urlSha256": "42d61cb4b7f73e3e2d75ccf11a4f6debf7f68ebb0aa671c7365684124f9bbbef",
+        "bodySha256": "0b5242bb1084a3d281cf32ee6560e67c88b44fbbb11f1e1b180dcfa8e6c0526d",
+        "maxBytes": 2247164
+      },
+      {
+        "urlSha256": "13c52070913469f2bda61f5cd3f36b5f86eafa988b29362b024d4387c640c572",
+        "bodySha256": "5e3c5dcae80b3955f9d61260791f1075f2203bec6e93c8070db5ff3010b57a80",
+        "maxBytes": 384272
       }
     ]
   }

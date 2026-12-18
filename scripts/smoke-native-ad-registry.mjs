@@ -12,6 +12,7 @@ const {OpenStreamNativeAdTimelines:records,OpenStreamAdRules:rules,OpenStreamNat
 assert.ok(Array.isArray(records));
 const versions=new Set();
 const inspection=JSON.parse(fs.readFileSync(new URL('../server/native-inspection.json',import.meta.url),'utf8'));
+const resourceHashes=new Map();
 for(const grant of inspection){
     assert.deepEqual(Object.keys(grant).sort(),['expiresAt','resources','reviewedAt']);
     assert.ok(records.some(record=>record.reviewedAt===grant.reviewedAt&&record.expiresAt===grant.expiresAt),'inspection grant must share a reviewed timeline validity');
@@ -21,15 +22,25 @@ for(const grant of inspection){
         assert.deepEqual(Object.keys(resource).sort(),['bodySha256','maxBytes','urlSha256']);
         assert.match(resource.urlSha256,/^[a-f0-9]{64}$/);assert.match(resource.bodySha256,/^[a-f0-9]{64}$/);
         assert.ok(!urls.has(resource.urlSha256));urls.add(resource.urlSha256);
+        if(resourceHashes.has(resource.urlSha256))
+            assert.equal(resourceHashes.get(resource.urlSha256),resource.bodySha256,'one URL must not authorize incompatible versions');
+        resourceHashes.set(resource.urlSha256,resource.bodySha256);
         assert.ok(Number.isInteger(resource.maxBytes)&&resource.maxBytes>0&&resource.maxBytes<=MAX_NATIVE_INSPECTION_BYTES);
     }
 }
 for(const record of records){
     assert.deepEqual(JSON.parse(JSON.stringify(record)),JSON.parse(JSON.stringify(publicEvidence(record))),'only public schema fields');
+    const grants=inspection.filter(item=>item.reviewedAt===record.reviewedAt&&item.expiresAt===record.expiresAt);
+    assert.equal(grants.length,1,'each native version needs one matching inspection grant');
+    const granted=new Map(grants[0].resources.map(item=>[item.urlSha256,item.bodySha256]));
+    assert.equal(granted.get(record.mediaUrlSha256),record.manifestSha256);
+    if(record.entry)assert.equal(granted.get(record.entry.urlSha256),record.entry.manifestSha256);
     assert.ok(!versions.has(record.mediaUrlSha256),'one record per URL version');versions.add(record.mediaUrlSha256);
     const verifiedSegments=new Map();
     for(const range of record.ranges){
         const rule=rules.find(rule=>rule.id===range.ruleId);assert.ok(rule);
+        assert.ok(Date.parse(rule.reviewedAt)<=Date.parse(record.reviewedAt));
+        assert.ok(Date.parse(rule.expiresAt)>=Date.parse(record.expiresAt));
         range.segments.forEach((segment,index)=>{
             assert.ok(Number.isSafeInteger(segment.index)&&segment.index>=0);
             if(index)assert.equal(segment.index,range.segments[index-1].index+1);

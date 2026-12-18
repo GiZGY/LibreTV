@@ -1,64 +1,97 @@
-// Exact-version native timing reviewed in macOS Safari; every use still verifies bytes.
+// Exact versions reviewed in macOS WebKit native HLS; every use still verifies bytes.
 window.OpenStreamNativeAdTimelines = [
   {
     "schema": 1,
-    "mediaUrlSha256": "4fbbed98911f142e98bae5d1db3234ed087d4a459a849076ac2896c55be113b5",
-    "manifestSha256": "1448667b119b628ef2f5766b0f69cc64f5b0bc83f776685a70a94382729719a6",
-    "reviewedAt": "2026-09-22T08:24:20.518Z",
-    "expiresAt": "2026-09-23T08:24:21.518Z",
+    "mediaUrlSha256": "78c06f96d4c51bfff4beacb705b6267adf86a687219b92b25aebe2560f7f4bf4",
+    "manifestSha256": "6ede476dccfd2bdeb2fed2c9264b974cca106eee4c358327813b0053b5b5b2eb",
+    "reviewedAt": "2026-12-18T13:09:50.585Z",
+    "expiresAt": "2027-01-17T12:49:52.515Z",
+    "entry": {
+      "urlSha256": "d694d98bb4215b9dbf2107811cfbfb2036f998e7e62ece503306378f47efa93b",
+      "manifestSha256": "0aaaf33077b2e76e31487e69eb98d75529fcfdd75a65aa99852f96f57ea046a6"
+    },
     "timeline": {
       "engine": "webkit-native",
       "start": 0,
-      "duration": 7941.032
+      "duration": 8421.556
     },
     "ranges": [
       {
-        "ruleId": "reviewed-7cf3d98296c89cea371fc3db",
-        "start": 174.35599999999997,
-        "end": 191.76399999999995,
+        "ruleId": "reviewed-edbaf859b3257dba1db6002d",
+        "start": 174.58200000000005,
+        "end": 192.15000000000006,
         "segments": [
           {
             "index": 87,
-            "identity": "4363ce2c6a359d5418794e1f6775e06d4045f4ae56d7bbeec741960be587e27f"
+            "identity": "ef3eb936da562a9b92e3a3a58cf305bc7f0005ea2012cad5f99ba1b62b19c3e5"
           },
           {
             "index": 88,
-            "identity": "34f40b9cd3593acc31392826787bab0cc73a7334fa6ad4d32a77a156f3f84418"
+            "identity": "1e6253c6302adcda0b5df105f1391a59ec44ad8374cb914a48ff88ed3d938787"
           },
           {
             "index": 89,
-            "identity": "793f5f709b2d521916f438f2ac9c66c7ae8784d18794a58871d63434a7654b8a"
+            "identity": "bd1e8d0b3d4a22542e17d0e54fa2437fdf875a70f0dfcfc09ff9164b385c6eb6"
           },
           {
             "index": 90,
-            "identity": "6a24ebe28891dbdf6a8c005ed57080392b2484dbcfacd0ec5041ca7b9b5fc8ea"
+            "identity": "b3d34e43a17b11555b618313b0aa6ceda410c56b8d377f53e0cc78d565682e22"
           },
           {
             "index": 91,
-            "identity": "bb607603c95ca59001fa21cd027c8ea7afc278bdfeebb38aca5ae4e704af76d0"
+            "identity": "876d9b7edf1eb08ff4e0fd3a15d62efa70e98cb4f6ab995bde32bf4818c4e329"
           },
           {
             "index": 92,
-            "identity": "08ed9678ae226909742f6b311c1f7e022e3a462355fe45babb88247f8211b1e7"
+            "identity": "e388bd9db523eb4f55c95c6ca0344820381b754d338e0f17f9280c0137f99761"
           },
           {
             "index": 93,
-            "identity": "9650508d3f957080b0f406b313f94b41292ccd3dd1f9d64eac39fd9d29b6ecb5"
+            "identity": "5341ace2a43edd8a824fdff0b42839d81e0954526c6448e93aea46baf3696b8f"
           },
           {
             "index": 94,
-            "identity": "2b6331c8881286304608b53d21449ff379396c4b073838a0a60e1c7b77cf2475"
+            "identity": "674a7ab2e232fe4fe4189e288e9ea928851c34afa1962b54ac8de9be8a385d17"
           },
           {
             "index": 95,
-            "identity": "9647d7ef486bc0a01cfb309492450be03913c1bd2eaf501f049c7ee47a1ca965"
+            "identity": "12517872d15fa9f70612a1c7f20e6e630b424ac9e60deb9fb050d9ce2ca97b79"
           }
         ]
       }
-    ],
-    "entry": {
-      "urlSha256": "be3e357520de724fb09974072d4bec21eaee018edc23723ff0fb50cd344eed11",
-      "manifestSha256": "1afbf5d128e9aa31bf2861a77a06a8fe30e94515801975f899173ce9fa2da9f9"
-    }
+    ]
+  },
+  {
+    "schema": 1,
+    "mediaUrlSha256": "6a4cdab0f6138e4f579bf85f8a2d603de88a3dab74060a4fb4a75520de2e100b",
+    "manifestSha256": "d0b55cf7bcc6e0abecd210d3312993503204a8e8ddadabdcc1d20c08e0e80556",
+    "reviewedAt": "2026-12-18T13:13:40.249Z",
+    "expiresAt": "2027-01-17T12:56:44.991Z",
+    "timeline": {
+      "engine": "webkit-native",
+      "start": 0,
+      "duration": 2588.486
+    },
+    "ranges": [
+      {
+        "ruleId": "reviewed-49fa1c9ed5c938c4aee6da27",
+        "start": 1281.5999999999935,
+        "end": 1299.1666659999935,
+        "segments": [
+          {
+            "index": 267,
+            "identity": "03e5cae03055a8426b537bcbe6eb1aabeecae9ce05bd62b7ba1774973f9d62f0"
+          },
+          {
+            "index": 268,
+            "identity": "2932614d823699c2bd9886cd276d7bc8c72edab3a49a011f1dcdaaa47bb7a9a7"
+          },
+          {
+            "index": 269,
+            "identity": "3a191d2604a82160f1be6562534428882220e90d67169ed32e95f3f2deb3524e"
+          }
+        ]
+      }
+    ]
   }
 ];
