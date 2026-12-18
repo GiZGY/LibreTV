@@ -43,6 +43,23 @@ test('compact routes show current source without internal flags and preserve lin
  assert.match(html,/data-live-line="1" aria-pressed="true"/);
  assert.match(context.routeButtons({lines:[]}),/暂无片源/);
 });
+test('confirmed overlays affect only a later automatic tie for this work and cut',()=>{
+ const film={id:'show',lineIndex:0,manualLine:true,lines:[{key:'A',health:'fast'},{key:'B',health:'fast'}]};
+ let recent={},time=100000000;
+ const context=vm.createContext({window:{OpenStreamEpisodes:{cut:l=>l.cut||'标准版'}},films:[film],identity:k=>k,Date:{now:()=>time},load:()=>recent,save:(k,v)=>recent=v});
+ vm.runInContext(source.slice(source.indexOf('  function rankedLines('),source.indexOf('  function routeButtons(')),context);
+ const first=(f=film)=>context.rankedLines(f)[0].line.key,media={filmId:'show',lineKey:'A'};
+ context.rememberLine(media,false,true);
+ assert.equal(media.markedStable,undefined);
+ assert.equal(first(),'B');
+ context.rememberLine(media,false);
+ assert.equal(first(),'B');
+ assert.equal(film.lineIndex,0);assert.equal(film.manualLine,true);
+ assert.equal(first({...film,id:'other'}),'A');
+ film.lines[0].cut='加长';assert.equal(first(),'A');delete film.lines[0].cut;
+ film.lines[1].health='slow';assert.equal(first(),'A');film.lines[1].health='fast';
+ time+=86400000;assert.equal(first(),'A');
+});
 test('stable playback outranks estimates only for this work and cut, and a failure expires',()=>{
  const film={id:'show',lines:[{key:'A',health:'fast'},{key:'B',health:'fair'}]};
  let recent={},time=100000000;

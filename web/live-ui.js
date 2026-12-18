@@ -699,23 +699,34 @@
       const live=rank[line.health]??2;
       if(!f.id||!line.key||!line.estimated&&line.health==='slow')return live;
       const entry=recent[lineIdentity(f,line)];
-      if(!entry||entry.at>now||now-entry.at>=(entry.failed?1800000:86400000))return live;
-      return entry.failed?4:-1;
+      const recentAt=(at,ttl)=>Number.isFinite(at)&&at<=now&&now-at<ttl;
+      if(entry?.failed&&recentAt(entry.at,1800000))return 4;
+      // A burned-in ad breaks a tie at the next automatic choice. It is not a
+      // playback failure and must never displace a manually selected line.
+      if(recentAt(entry?.overlayAt,86400000))return live+.5;
+      return entry?.failed===false&&recentAt(entry.at,86400000)?-1:live;
     };
     return (f.lines||[]).map((line,i)=>({line,i,score:score(line)})).sort((a,b)=>a.score-b.score);
   }
   function lineIdentity(f,line){
     return identity([f.id,window.OpenStreamEpisodes?.cut(line)||'标准版',line.sourceKey,line.key].join('|'));
   }
-  function rememberLine(media,failed){
+  function rememberLine(media,failed,overlay=false){
     const f=films.find(f=>f.id===media.filmId),line=f?.lines?.find(l=>l.key===media.lineKey);
-    if(!line||media.markedStable&&!failed)return;
+    if(!line||!overlay&&media.markedStable&&!failed)return;
     const recent=load('stableLines',{}),key=lineIdentity(f,line),at=Date.now();
     if(!recent||typeof recent!=='object'||Array.isArray(recent))return;
-    if(!failed)media.markedStable=true;
-    if(recent[key]?.failed===failed&&at-recent[key].at<300000)return;
-    recent[key]={at,failed};
-    save('stableLines',Object.fromEntries(Object.entries(recent).filter(([,v])=>v?.at>at-86400000).sort((a,b)=>b[1].at-a[1].at).slice(0,80)));
+    const previous=recent[key];
+    if(overlay){
+      if(previous?.overlayAt<=at&&at-previous.overlayAt<300000)return;
+      recent[key]={...previous,overlayAt:at};
+    }else{
+      if(!failed)media.markedStable=true;
+      if(previous?.failed===failed&&at-previous.at<300000)return;
+      recent[key]={at,failed,overlayAt:previous?.overlayAt};
+    }
+    const seen=v=>Math.max(v?.at||0,v?.overlayAt||0);
+    save('stableLines',Object.fromEntries(Object.entries(recent).filter(([,v])=>seen(v)>at-86400000).sort((a,b)=>seen(b[1])-seen(a[1])).slice(0,80)));
   }
   function routeButtons(f) {
     return `<details class="watch-routes" aria-label="播放线路"><summary class="routes-heading"><span>播放线路 <small>${f.lines.length} 条</small></span><span class="route-current" title="${esc(f.lines[f.lineIndex||0]?.name||'')}">当前 ${esc(f.lines[f.lineIndex||0]?.name||'暂无片源')}</span><span class="route-switch">切换源</span></summary><div class="watch-source-list" aria-label="选择播放线路">${rankedLines(f).map(({line,i})=>`<button class="source-button ${i===(f.lineIndex||0)?'active':''}" data-live-line="${i}" aria-pressed="${i===(f.lineIndex||0)}" ${typeof window!=='undefined'&&window.OpenStreamEpisodes&&OpenStreamEpisodes.indexFor(f,line,episodeFor(f))<0?'disabled title="这条线路没有当前集"':''}><span class="source-dot" data-health="${line.health||'unknown'}" title="${line.estimated?'连接响应预估：':''}${({fast:'流畅',fair:'一般',slow:'缓慢',unknown:'尚未检测'})[line.health||'unknown']}"></span><span>${esc(line.name)}</span></button>`).join('')}</div><p id="route-status" role="status"></p></details>`;
@@ -926,6 +937,7 @@
     overlay(media){
       if(!media||media!==activePlayback||overlayNotifiedPlayback.has(media))return false;
       overlayNotifiedPlayback.add(media);
+      rememberLine(media,false,true);
       return true;
     },
     isBusy:()=>playbackBusy,
