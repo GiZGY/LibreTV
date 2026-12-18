@@ -11,6 +11,14 @@ export async function loadRuleBundle() {
 
 export async function loadBaseline() { return (await loadRuleBundle()).rules; }
 
+export async function currentRuleBundle(now=Date.now()) {
+  const {rules,overlayRules}=await loadRuleBundle();
+  const context=vm.createContext({window:{}});
+  vm.runInContext(await fs.readFile(new URL('../../js/ad-guard.js',import.meta.url),'utf8'),context);
+  const active=rule=>!!rule.reviewedAt&&context.window.OpenStreamAdGuard.isActiveRule(rule,now);
+  return {rules:rules.filter(active),overlayRules:overlayRules.filter(active)};
+}
+
 // Use the actual player matcher, not a second implementation of its acceptance rules.
 export async function validateRules(rules, now = Date.now()) {
   assert.ok(Array.isArray(rules) && rules.length <= 32);

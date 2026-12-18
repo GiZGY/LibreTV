@@ -21,6 +21,11 @@ context.document = { createElement: () => ({
 vm.runInContext(source, context);
 const guard = context.OpenStreamAdGuard;
 vm.runInContext(fs.readFileSync(new URL('../js/ad-rules.js', import.meta.url), 'utf8'), context);
+const activeRules = context.OpenStreamAdRules.filter(rule => guard.isActiveRule(rule));
+assert.ok(activeRules.length, 'No current skip fingerprints. Review real media before releasing.');
+const expirations = activeRules.map(rule => rule.expiresAt).sort();
+if (Date.parse(expirations[0]) <= Date.now() + 7 * 86400000) console.warn('Ad fingerprints start expiring within a week:',expirations[0]);
+console.log(JSON.stringify({ activeSkipRules:activeRules.length, firstExpiry:expirations[0], lastExpiry:expirations.at(-1) }));
 const ruleIds = new Set();
 for (const configured of context.OpenStreamAdRules) {
   assert.ok(!ruleIds.has(configured.id), 'rule IDs must be unique');
@@ -35,7 +40,8 @@ for (const configured of context.OpenStreamAdRules) {
   // Expiration is tested separately; keep archived rule regressions repeatable.
   const candidate = guard.findCandidates(parts, [configured], Date.parse(configured.reviewedAt))[0];
   assert.ok(candidate, `${configured.id}: complete sequence must be discoverable`);
-  const active = { ...candidate, rule: { ...configured, expiresAt: new Date(Date.now() + 86400000).toISOString() } };
+  const active = { ...candidate, rule: { ...configured, reviewedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 86400000).toISOString() } };
   const complete = new Map(candidate.parts.map((frag, i) => [guard.fragmentKey(frag), configured.segments[i].sha256]));
   assert.equal(guard.rangeFor(active, complete, start + 1000).end, start);
   for (const part of candidate.parts) {
@@ -45,7 +51,7 @@ for (const configured of context.OpenStreamAdRules) {
 }
 const payloads = [Buffer.from('confirmed-ad-part-1'), Buffer.from('confirmed-ad-part-2')];
 const hashes = payloads.map(payload => createHash('sha256').update(payload).digest('hex'));
-const rule = { id: 'fixture', expiresAt: new Date(Date.now() + 86400000).toISOString(), segments: hashes.map(sha256 => ({ duration: 5, sha256 })) };
+const rule = { id: 'fixture', reviewedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86400000).toISOString(), segments: hashes.map(sha256 => ({ duration: 5, sha256 })) };
 const fragments = [
   { sn: 1, url: 'https://media.test/film.ts', start: 0, duration: 20, type: 'main' },
   { sn: 2, url: 'https://media.test/a.ts', start: 20, duration: 5, type: 'main' },
@@ -68,6 +74,12 @@ for (const firstDuration of [3, 7, NaN, Infinity, 0, -1]) {
 const invalidBoundary = {...candidates[0],next:{...candidates[0].next,start:NaN}};
 assert.equal(guard.rangeFor(invalidBoundary,verified,3600),null,'invalid next-fragment coordinates must refuse a skip');
 assert.equal(guard.findCandidates(fragments, [{ ...rule, expiresAt: '2000-01-01' }]).length, 0);
+assert.equal(guard.findCandidates(fragments, [{ ...rule, reviewedAt: new Date(Date.now()+60000).toISOString() }]).length, 0);
+assert.equal(guard.findCandidates(fragments, [{ ...rule, reviewedAt: '2000-01-01' }]).length, 0);
+assert.equal(guard.isActiveRule({expiresAt:'invalid'}),false);
+assert.equal(guard.isActiveRule({expiresAt:rule.expiresAt}),false,'an expiration date alone is not a review');
+const retired=Array.from({length:32},()=>({...rule,expiresAt:'2020-01-01'}));
+assert.equal(guard.findCandidates(fragments,[...retired,rule]).length,1,'retired rules must not crowd out active rules');
 const mismatch = new Map(verified); mismatch.set(guard.fragmentKey(fragments[2]), 'changed-bytes');
 assert.equal(guard.rangeFor(candidates[0], mismatch, 3600), null);
 const repeated = { ...candidates[0], parts: candidates[0].parts.map(frag => ({ ...frag, sn: frag.sn + 10 })) };
@@ -88,6 +100,33 @@ const video = {
   removeEventListener(name) { delete this.handlers[name]; }
 };
 const host = { nodes: [], appendChild(node) { this.nodes.push(node); } };
+const retryHls = new Emitter(), retryVideo = {...video, handlers:{}, paused:true};
+const retryGuard = guard.attach({ hls:retryHls, video:retryVideo, events, rules:[rule] });
+await retryHls.emit('level',{details:{live:false,fragments}});
+await retryGuard.inspect({frag:fragments[1]}, {data:payloads[0]});
+await retryHls.emit('fragment',{frag:fragments[1],payload:payloads[0]});
+await retryHls.emit('fragment',{frag:fragments[2],payload:payloads[1]});
+assert.equal(retryGuard.getStatus().verifiedRanges,1);
+const changedLoad = retryHls.emit('fragment',{frag:fragments[1],payload:Buffer.from('new programme')});
+assert.equal(retryGuard.getStatus().verifiedRanges,0,'a retry invalidates the previous bytes immediately');
+await changedLoad;
+assert.equal(retryGuard.getStatus().verifiedRanges,0);
+await retryHls.emit('fragment',{frag:fragments[1],payload:payloads[0]});
+await retryHls.emit('level',{details:{live:false,fragments}});
+assert.equal(retryGuard.getStatus().verifiedSegments,0,'a new manifest must reconfirm the bytes');
+let finishOld;
+context.crypto={subtle:{digest:(_algorithm,bytes)=>new Promise(resolve=>{
+  finishOld=async()=>resolve(await webcrypto.subtle.digest('SHA-256',bytes));
+})}};
+const stale=retryHls.emit('fragment',{frag:fragments[1],payload:payloads[0]});
+context.crypto=webcrypto;
+await retryHls.emit('fragment',{frag:fragments[1],payload:Buffer.from('new programme')});
+await retryHls.emit('fragment',{frag:fragments[2],payload:payloads[1]});
+await finishOld();await stale;
+assert.equal(retryGuard.getStatus().verifiedRanges,0,'an older digest cannot overrule a more recent retry');
+assert.equal(retryGuard.getStatus().pendingInspections,0);
+assert.equal(retryGuard.getStatus().pendingInspectionBytes,0);
+retryGuard();
 let enabled = true;
 const dispose = guard.attach({ hls, video, events, host, rules: [rule], enabled: () => enabled });
 await hls.emit('level', { details: { live: false, fragments } });
@@ -180,6 +219,31 @@ distantVideo.currentTime = 0;
 distantVideo.handlers.timeupdate();
 assert.equal(distantGuard.getStatus().verifiedSegments, 0, 'hashes outside the playback window are evicted');
 distantGuard();
+
+// A VOD can reference the same media URLs at many distinct positions. A
+// replacement at one position must neither inherit nor poison another match.
+const repeats=new Emitter(),repeatVideo={...video,currentTime:0,duration:9000,handlers:{},
+  seekable:{length:1,start:()=>0,end:()=>9000}};
+const repeatedGuard=guard.attach({hls:repeats,video:repeatVideo,events,rules:[rule],overlayRules:[]});
+const repeatedParts=Array.from({length:9},(_,i)=>[
+  {...fragments[1],start:1000*i,sn:3*i},
+  {...fragments[2],start:1000*i+5,sn:3*i+1},
+  {...fragments[3],start:1000*i+10,sn:3*i+2,duration:990}
+]);
+await repeats.emit('level',{details:{live:false,fragments:repeatedParts.flat()}});
+for(const [i,parts] of repeatedParts.entries()){
+  const t=1000*i+1;
+  repeatVideo.currentTime=t;
+  repeatVideo.handlers.timeupdate();
+  assert.equal(repeatVideo.currentTime,t);
+  await repeats.emit('fragment',{frag:parts[0],payload:payloads[0]});
+  assert.equal(repeatVideo.currentTime,t);
+  await repeats.emit('fragment',{frag:parts[1],payload:i===4?Buffer.from('new content'):payloads[1]});
+  assert.equal(repeatVideo.currentTime,i===4?t:1000*i+10);
+  assert.ok(repeatedGuard.getStatus().verifiedSegments<=2);
+}
+assert.equal(repeatedGuard.getStatus().skips,8);
+repeatedGuard();
 
 // Buffering may correct EXTINF by more than the discovery tolerance. Refreshing
 // after a seek must retain fully verified candidates, without relaxing bounds.

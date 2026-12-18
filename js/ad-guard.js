@@ -39,20 +39,35 @@
             }
         };
     }
+    function isActiveRule(rule, now = Date.now()) {
+        if (typeof rule?.expiresAt !== 'string' || typeof rule.reviewedAt !== 'string') return false;
+        const expires = Date.parse(rule.expiresAt);
+        const reviewed = Date.parse(rule.reviewedAt);
+        return reviewed <= now && now < expires && expires - reviewed <= 30 * 86400000;
+    }
+
     function findCandidates(fragments, rules, now = Date.now(), window = null, manifestDurations = null) {
         if (!Array.isArray(fragments) || fragments.length > 15000) return [];
         const candidates = [];
         candidates.truncated = false;
-        for (const rule of (Array.isArray(rules) ? rules.slice(0, 32) : [])) {
+        const active = Array.isArray(rules) ? rules.filter(rule => isActiveRule(rule, now)).slice(0, 32) : [];
+        if (!active.length) return candidates;
+        // Scan the seek window once, not the entire film for each fingerprint.
+        const starts = [];
+        for (let i = 0; i < fragments.length; i++) {
+            if (!window || (fragments[i].start >= window.start && fragments[i].start <= window.end)) starts.push(i);
+        }
+        for (const rule of active) {
             if (!rule || typeof rule.id !== 'string') continue;
             if (rule.action && !['skip', 'report_overlay'].includes(rule.action)) continue;
-            if (!Number.isFinite(Date.parse(rule.expiresAt)) || Date.parse(rule.expiresAt) <= now) continue;
             if (!Array.isArray(rule.segments) || rule.segments.length < 2 || rule.segments.length > 100) continue;
             if (!rule.segments.every(part => part && Number.isFinite(part.duration) && part.duration > 0 && /^[a-f0-9]{64}$/.test(part.sha256))) continue;
             if (rule.segments.reduce((sum, part) => sum + part.duration, 0) > 120) continue;
             let matches = 0;
-            for (let i = 0; i <= fragments.length - rule.segments.length; i++) {
-                if (window && (fragments[i].start < window.start || fragments[i].start > window.end)) continue;
+            for (const i of starts) {
+                if (i + rule.segments.length > fragments.length) break;
+                const first = fragments[i];
+                if (Math.abs((manifestDurations?.get(first) ?? first.duration) - rule.segments[0].duration) >= 0.025) continue;
                 const parts = fragments.slice(i, i + rule.segments.length);
                 if (!parts.every((frag, j) => (
                     typeof frag.url === 'string' &&
@@ -70,7 +85,7 @@
 
     function verifiedRange(candidate, verified, duration) {
         const { rule, parts, next } = candidate;
-        if (!Number.isFinite(duration) || duration <= 0 || Date.parse(rule.expiresAt) <= Date.now()) return null;
+        if (!Number.isFinite(duration) || duration <= 0 || !isActiveRule(rule)) return null;
         if (!parts.every((frag, i) => verified.get(fragmentKey(frag)) === rule.segments[i].sha256)) return null;
         if (!parts.every((frag, i) => Number.isFinite(frag.start) && Number.isFinite(frag.duration) && frag.duration > 0 &&
             (i === 0 || Math.abs(parts[i - 1].start + parts[i - 1].duration - frag.start) <= 0.2))) return null;
@@ -104,7 +119,9 @@
         let windowAt = -Infinity;
         let relevantUrls = new Set();
         const verified = new Map();
-        const pending = new Set();
+        const inspections = new Map();
+        const loaderPayloads = new WeakMap();
+        let pending = 0;
         let pendingBytes = 0;
         let inspectionLimitHits = 0;
         const excluded = new Set();
@@ -129,6 +146,7 @@
             relevantUrls = new Set(candidates.flatMap(candidate => candidate.parts.map(frag => frag.url)));
             const relevantKeys = new Set(candidates.flatMap(candidate => candidate.parts.map(fragmentKey)));
             for (const key of verified.keys()) if (!relevantKeys.has(key)) verified.delete(key);
+            for (const key of inspections.keys()) if (!relevantKeys.has(key)) inspections.delete(key);
         }
 
         function clearNotice() {
@@ -165,6 +183,8 @@
             if (!disposed) refreshWindow();
             if (disposed || !enabled() || isRemotePlayback(video) || video.paused || video.seeking || video.ended) return;
             for (const candidate of candidates) {
+                const last = candidate.parts[candidate.parts.length - 1];
+                if (video.currentTime < candidate.parts[0].start || video.currentTime >= last.start + last.duration) continue;
                 if (candidate.rule.action === 'report_overlay') {
                     const overlay = verifiedRange(candidate, verified, video.duration);
                     if (overlay && !reportedOverlays.has(candidate.rule.id) &&
@@ -195,6 +215,8 @@
 
         function onLevel(_event, data) {
             if (disposed) return;
+            verified.clear();
+            inspections.clear();
             fragments = data.details?.fragments || [];
             // HLS mutates fragment durations after demuxing. Discovery uses
             // EXTINF values; rangeFor still validates corrected media coordinates.
@@ -203,24 +225,33 @@
             refreshWindow(true);
         }
 
-        async function onFragment(_event, data) {
+        async function onFragment(event, data) {
             if (!disposed) refreshWindow();
             const url = data.frag?.url;
-            if (disposed || !enabled() || isRemotePlayback(video) || data.frag?.type !== 'main' || !relevantUrls.has(url)) return;
-            // The same URL can serve different bytes later. A previous
-            // occurrence must not authorize skipping a not-yet-verified one.
+            if (disposed || data.frag?.type !== 'main' || !relevantUrls.has(url)) return;
             const key = fragmentKey(data.frag);
-            if (pending.has(key)) return;
             const payload = data.payload;
+            // The loader and FRAG_LOADED report the same transfer. A real
+            // retry, even with the same sequence number, invalidates old bytes.
+            if (event !== null && loaderPayloads.get(payload) === key) {
+                loaderPayloads.delete(payload);
+                return;
+            }
+            if (event === null && payload && typeof payload === 'object') loaderPayloads.set(payload, key);
+            verified.delete(key);
+            inspections.delete(key);
+            if (!enabled() || isRemotePlayback(video)) return;
             if (!payload || !payload.byteLength || payload.byteLength > 8 * 1024 * 1024) return;
             const bytes = payload.byteLength;
             // Bound inspection work independently of HLS download concurrency.
             // Overflow preserves playback; it never queues or fetches media again.
-            if (pending.size >= 4 || pendingBytes + bytes > 16 * 1024 * 1024) {
+            if (pending >= 4 || pendingBytes + bytes > 16 * 1024 * 1024) {
                 inspectionLimitHits++;
                 return;
             }
-            pending.add(key);
+            const inspection = Symbol();
+            inspections.set(key, inspection);
+            pending++;
             pendingBytes += bytes;
             try {
                 // Hash the bytes already fetched by HLS. No extra segment
@@ -229,13 +260,14 @@
                 const plaintext = encryption?.method && encryption.method !== 'NONE'
                     ? await decryptForInspection(payload, encryption) : payload;
                 const hash = await window.crypto.subtle.digest('SHA-256', plaintext);
-                if (disposed) return;
+                if (disposed || inspections.get(key) !== inspection) return;
                 verified.set(key, Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join(''));
                 tick();
             } catch (_) {
-                verified.delete(key);
+                // Unverified media plays normally.
             } finally {
-                pending.delete(key);
+                if (inspections.get(key) === inspection) inspections.delete(key);
+                pending--;
                 pendingBytes -= bytes;
             }
         }
@@ -262,6 +294,7 @@
             fragments = [];
             manifestDurations = new WeakMap();
             verified.clear();
+            inspections.clear();
             reportedOverlays.clear();
         }
         hls.on(events.LEVEL_LOADED, onLevel);
@@ -278,12 +311,12 @@
         dispose.getStatus = () => ({
             supported: !isRemotePlayback(video),
             enabled: enabled() && !isRemotePlayback(video),
-            reason: isRemotePlayback(video) ? 'remote_playback' : 'known_fingerprints_only',
+            reason: isRemotePlayback(video) ? 'remote_playback' : rules.some(rule => isActiveRule(rule)) ? 'known_fingerprints_only' : 'no_active_rules',
             disposed,
-            rules: rules.length,
+            rules: rules.filter(rule => isActiveRule(rule)).length,
             candidates: candidates.length,
             candidateLimitReached: !!candidates.truncated,
-            pendingInspections: pending.size,
+            pendingInspections: pending,
             pendingInspectionBytes: pendingBytes,
             inspectionLimitHits,
             verifiedSegments: verified.size,
@@ -294,5 +327,5 @@
         return dispose;
     }
 
-    window.OpenStreamAdGuard = { findCandidates, rangeFor, attach, createFragmentLoader, fragmentKey, isRemotePlayback, decryptForInspection };
+    window.OpenStreamAdGuard = { isActiveRule, findCandidates, rangeFor, attach, createFragmentLoader, fragmentKey, isRemotePlayback, decryptForInspection };
 })();

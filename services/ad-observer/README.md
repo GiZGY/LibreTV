@@ -58,6 +58,8 @@ npm run ads:observe -- export --data /tmp/openstream-ad-observer
 
 `--verdict` 可选 `ad`、`content`、`uncertain`。确认参数只表示操作者已完成内容审核，
 不是自动识别结果。审核有效期 30 天，采样不会自动续期；不确定和过期记录不能新增规则。
+到期前可重新核对同一组完整素材并执行审核。导出会再次校验素材，保留原规则编号并采用较新的审核时间；
+不会因旧规则尚未过期而丢弃新审核。原生 HLS 的版本和时间轴仍须独立验收。
 
 导出到 `releases/<内容摘要>/ad-rules.js` 和 `release.json`，包含仍有效的原有规则。
 导出前调用当前 `js/ad-guard.js` 测试完整匹配、逐片缺失、逐片变化、时长边界和清单不变。

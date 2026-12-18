@@ -59,7 +59,7 @@ if (process.env.AD_EVIDENCE) {
         segments.map((part,index)=>'#EXTINF:'+part.duration+',\ncapture'+index+'.ts\n').join('') +
         '#EXT-X-DISCONTINUITY\n#EXTINF:2,\npart02.ts\n#EXTINF:2,\npart03.ts\n#EXT-X-ENDLIST\n';
 }
-let rules = [{ id: 'synthetic-only', expiresAt: new Date(Date.now() + 3600000).toISOString(), segments }];
+let rules = [{ id: 'synthetic-only', reviewedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3600000).toISOString(), segments }];
 if (process.env.AD_CONFIGURED_RULE === '1') {
     const context = {window:{}};
     vm.runInNewContext(await readFile(join(root,'js/ad-rules.js'),'utf8'), context);

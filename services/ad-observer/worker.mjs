@@ -6,7 +6,7 @@ import { runAudit } from '../../scripts/audit-source-ads.mjs';
 import { candidateStatus, compileRules, createBudget, downloadSegment, observeMedia,
   pruneState, reviewCandidate, sha256, titleId } from './core.mjs';
 import { atomicJson, openStore, readSnapshot } from './store.mjs';
-import { loadBaseline, loadRuleBundle, validateRuleBundle } from './rule-gate.mjs';
+import { loadBaseline, currentRuleBundle, validateRuleBundle } from './rule-gate.mjs';
 
 const SAMPLE_TITLES = [
   { keyword: 'X战警', title: 'X战警：天启' }, { keyword: '飞驰人生2', title: '飞驰人生2' },
@@ -72,9 +72,13 @@ export async function runCycle(store, { sources, queries, signal, audit = runAud
 }
 
 export async function exportRelease(store) {
-  const baseline = await loadRuleBundle();
+  const baseline = await currentRuleBundle();
+  for (const entry of Object.values(store.state.candidates)) {
+    if (entry.review?.verdict === 'ad' && Date.parse(entry.review.expiresAt) > Date.now())
+      await store.verifyEvidence(entry);
+  }
   const rules = compileRules(store.state, baseline.rules);
-  const overlayRules = baseline.overlayRules.filter(rule=>Date.parse(rule.expiresAt)>Date.now());
+  const overlayRules = baseline.overlayRules;
   const validation = await validateRuleBundle(rules, overlayRules);
   const version = sha256(JSON.stringify({rules,overlayRules}));
   const release = { schema: 2, version, createdAt: new Date().toISOString(), rules, overlayRules, validation };
