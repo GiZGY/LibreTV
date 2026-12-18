@@ -4,16 +4,24 @@ import {catalogDatabase,intervalIdFloor} from '../server/catalog-index.mjs';
 import {createSyncStore,syncBatch,tmdbSyncRequest,CATALOG_START_YEAR} from '../server/catalog-sync.mjs';
 import {verifyDelta} from '../server/catalog-health.mjs';
 import {createIntervalStore} from '../server/catalog-intervals.mjs';
+import {advanceCatalogSlice} from '../server/catalog-slice.mjs';
 import {verifyStage,importStage,stageRetryDelay} from '../server/catalog-recovery.mjs';
 import {createRefreshStore,refreshBatch} from '../server/catalog-refresh.mjs';
 dotenv.config({path:'.env.local',quiet:true});
 dotenv.config({path:'.env.catalog.local',quiet:true});
 const [command,...args]=process.argv.slice(2);
 const value=key=>args.find(arg=>arg.startsWith(key+'='))?.slice(key.length+1);
+async function makeRequest(staged){
+  let fetchImpl=globalThis.fetch;
+  const proxy=process.env.HTTPS_PROXY||process.env.https_proxy;
+  if(proxy){const {ProxyAgent,fetch}=await import('undici');const dispatcher=new ProxyAgent(proxy);fetchImpl=(url,options)=>fetch(url,{...options,dispatcher});}
+  return tmdbSyncRequest({token:process.env.TMDB_READ_ACCESS_TOKEN,fetchImpl,timeoutMs:staged?15000:10000,stagingFast:staged});
+}
 let recordFailure,stageDB,stageLock;
 try{
   const staged=['stage','verify-stage','import-stage'].includes(command);
-  const intervals=command==='refresh-next',refresh=command==='refresh'||intervals;
+  const slice=command==='refresh-slice';
+  const intervals=command==='refresh-next'||slice,refresh=command==='refresh'||intervals;
   let query;
   if(staged){
     // Recovery never connects to Neon. Use a fresh private, resumable local draft.
@@ -53,6 +61,11 @@ try{
       r.cursor->'pages' AS scanned_pages,r.cursor->'complete' AS complete,
       (SELECT count(*)::int FROM catalog_entries e WHERE e.revision=r.id) AS entries
       FROM catalog_revisions r ORDER BY r.id DESC LIMIT 5`),null,2));
+  }else if(slice){
+    if(args.length!==1||!value('day'))throw Object.assign(Error('Specify day=YYYY-MM-DD'),{status:400});
+    const result=await advanceCatalogSlice({query,request:await makeRequest(false),day:value('day')});
+    console.log(JSON.stringify(result));
+    if(result.next)process.exitCode=2;
   }else if(command==='sync'||staged||refresh){
     const options={};for(const key of ['from','to'])if(value(key))options[key]=Number(value(key));
     if(refresh&&!intervals)await store.prune();
@@ -62,10 +75,7 @@ try{
       if(intervals)await unlink(statusPath).catch(e=>{if(e.code!=='ENOENT')throw e;});
       console.log('Catalog is up to date.');process.exit(0);
     }
-    let fetchImpl=globalThis.fetch;
-    const proxy=process.env.HTTPS_PROXY||process.env.https_proxy;
-    if(proxy){const {ProxyAgent,fetch}=await import('undici');const dispatcher=new ProxyAgent(proxy);fetchImpl=(url,options)=>fetch(url,{...options,dispatcher});}
-    const request=tmdbSyncRequest({token:process.env.TMDB_READ_ACCESS_TOKEN,fetchImpl,timeoutMs:staged?15000:10000,stagingFast:staged});
+    const request=await makeRequest(staged);
     const batches=Number(value('batches')||1),minutes=Number(value('minutes')||90),started=Date.now();
     if(!Number.isInteger(batches)||batches<1||batches>10000||!Number.isFinite(minutes)||minutes<1||minutes>(staged?1080:360))throw Error('Invalid bounded import budget');
     const saveStatus=async (status,extra={})=>{
@@ -130,7 +140,7 @@ try{
     if(!state)throw Error('Draft not found');
     if(state.coverage.from!==CATALOG_START_YEAR||state.coverage.to<new Date().getUTCFullYear())throw Object.assign(Error('Incomplete year coverage'),{status:409});
     console.log(JSON.stringify(await store.publish(state)));
-  }else throw Error('Usage: catalog-index.mjs migrate|status|stage|verify-stage|import-stage|refresh-next|sync [from=1990 batches=1 requests=40]|narrow revision=<id> from=1990|publish revision=<id>');
+  }else throw Error('Usage: catalog-index.mjs migrate|status|stage|verify-stage|import-stage|refresh-next|refresh-slice day=YYYY-MM-DD|sync [from=1990 batches=1 requests=40]|narrow revision=<id> from=1990|publish revision=<id>');
 }catch(error){
   try{await recordFailure?.('stopped-error-'+(error.status||'database'));}catch{}
   // Database errors can contain connection details: never print raw exceptions.
