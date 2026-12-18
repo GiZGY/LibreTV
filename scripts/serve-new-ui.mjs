@@ -68,8 +68,10 @@ if(process.env.NEW_UI_BUILT==='1'){
  app.use((_req,res)=>res.sendStatus(404));
 }
 const core = ['config.js', 'proxy-auth.js', 'source-catalog.js', 'search.js', 'source-health.js', 'source-adapter.js', 'result-aggregator.js', 'streaming-search.js', 'ad-rules.js', 'ad-guard.js', 'native-ad-timelines.js', 'native-ad-evidence.js', 'native-ad-guard.js', 'native-ad-verifier.js', 'native-ad-transport.js', 'native-ad-session.js'];
-for (const file of core) app.get('/core/' + file, (_req, res) => res.sendFile(path.join(root, 'js', file)));
-app.get('/libs/hls.min.js', (_req, res) => res.sendFile(path.join(root, 'libs/hls.min.js')));
+// Keep dotfile protection on the requested path even when the worktree's
+// absolute parent is a hidden directory.
+for (const file of core) app.get('/core/' + file, (_req, res) => res.sendFile(file,{root:path.join(root,'js'),dotfiles:'deny'}));
+app.get('/libs/hls.min.js', (_req, res) => res.sendFile('hls.min.js',{root:path.join(root,'libs'),dotfiles:'deny'}));
 app.get(['/', '/index.html'], async (_req, res) => {
   const scripts = ['core/config.js', 'live-mode.js', 'human-access.js', ...core.slice(1).map(file => 'core/' + file), 'app.js', 'local-data.js', 'library-tools.js', 'watchlist.js', 'backup-ui.js', 'film-metadata.js', 'live-data.js', 'episode-identity.js', 'playback-session.js', 'live-ui.js', 'device-sync.js', 'player-tools.js', 'player-preview.js'];
   let html = await readFile(path.join(ui, 'index.html'), 'utf8');
@@ -81,7 +83,7 @@ app.get(['/', '/index.html'], async (_req, res) => {
 for (const file of ['styles.css', 'library-tools.css', 'player-tools.css', 'device-sync.css', 'app.js', 'local-data.js', 'library-tools.js', 'watchlist.js', 'backup-ui.js', 'playback-session.js', 'live-mode.js', 'human-access.js', 'film-metadata.js', 'live-data.js', 'episode-identity.js', 'live-ui.js', 'device-sync.js', 'player-tools.js', 'player-preview.js']) {
   app.get('/' + file, async (_req, res, next) => {
     if (file !== 'player-preview.js' || process.env.NEW_UI_TEST_MUTED !== '1') {
-      return res.sendFile(path.join(ui, file));
+      return res.sendFile(file,{root:ui,dotfiles:'deny'});
     }
     try {
       let source = await readFile(path.join(ui, file), 'utf8');
