@@ -15,9 +15,42 @@ function setup(){
  return {video,host,input,guard,tick:()=>video.handlers.timeupdate()};
 }
 let run=setup();run.tick();assert.equal(run.video.currentTime,30);assert.equal(run.video.duration,120);
+assert.equal(run.guard.getStatus().skips,0,'starting a seek is not a successful skip');
+assert.equal(run.host.nodes.length,0,'do not announce an unconfirmed seek');
 run.video.currentTime=30.5;run.tick();assert.equal(run.guard.getStatus().pending,false);
 run.host.nodes[0].children[1].handlers.click();assert.equal(run.video.currentTime,21);run.tick();assert.equal(run.video.currentTime,21,'undo does not immediately skip again');run.guard();assert.equal(Object.keys(run.video.handlers).length,0);
 run=setup();run.tick();for(const callback of [...timers.values()])callback();assert.equal(run.video.currentTime,21);assert.equal(run.guard.getStatus().suspended,true);assert.equal(run.guard.getStatus().recoveries,1);run.tick();assert.equal(run.video.currentTime,21);run.guard();
+const fireOnce=()=>{const [[id,fn]]=timers;timers.delete(id);fn();};
+for(const outcome of ['loaded','stalled','cancel','error']){
+ run=setup();run.tick();
+ Object.assign(run.video,{networkState:2,readyState:1,seeking:true});
+ if(outcome==='loaded'){
+  Object.assign(run.video,{readyState:3,seeking:false});
+  run.video.handlers.progress();
+ }
+ fireOnce();
+ assert.equal(run.guard.getStatus().pending,true);
+ assert.equal(run.guard.getStatus().skips,0);
+ assert.equal(run.video.currentTime,30);
+ assert.equal(timers.size,1);
+ if(outcome==='loaded'){
+  Object.assign(run.video,{currentTime:30.4,readyState:3,seeking:false});
+  fireOnce();
+  assert.equal(run.guard.getStatus().skips,1);
+  assert.equal(run.guard.getStatus().recoveries,0);
+  assert.equal(run.host.nodes.length,1);
+ }else if(outcome==='cancel'){
+  run.video.currentTime=68;run.video.handlers.seeking();
+  assert.equal(timers.size,0);assert.equal(run.video.currentTime,68);
+ }else{
+  if(outcome==='error')run.video.handlers.error({type:'error'});else fireOnce();
+  assert.equal(run.video.currentTime,21);
+  assert.equal(run.guard.getStatus().recoveries,1);
+  assert.equal(run.guard.getStatus().skips,0);
+  assert.equal(timers.size,0,'a stalled seek must not keep extending');
+ }
+ run.guard();
+}
 run=setup();run.tick();run.video.currentTime=80;run.video.handlers.seeking();for(const callback of [...timers.values()])callback();assert.equal(run.video.currentTime,80,'manual seek is never undone by recovery');run.guard();
 for(const mutate of [r=>r.video.duration=60,r=>r.input.manifestSha256=hash('e'),r=>r.input.verifiedSegments.clear(),r=>r.input.rules[0].expiresAt='2000-01-01',r=>r.video.remote.state='connected',r=>r.video.currentSrc='https://fixture.test/other.m3u8',r=>r.video.seekable.end=()=>25]){
  run=setup();mutate(run);run.tick();assert.equal(run.video.currentTime,21);run.guard();

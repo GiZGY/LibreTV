@@ -46,9 +46,15 @@ for(const [url,hash,relative] of assets){
  sourceBytes+=(await fs.stat(source)).size;
  outputBytes+=Buffer.byteLength(code);
 }
-for(const name of ['player-preview.js','player-tools.js','backup-ui.js','device-sync.js','core/ad-guard.js']){
+for(const name of ['player-preview.js','player-tools.js','backup-ui.js','device-sync.js','core/ad-guard.js','core/ad-rules.js']){
  assert.ok(paths.has(name)&&!eager.some(url=>url.includes('/'+name+'?')),name);
 }
+const adContext=vm.createContext({window:{}});
+for(const file of ['core/ad-guard.js','core/ad-rules.js'])vm.runInContext(await fs.readFile(paths.get(file),'utf8'),adContext);
+const {OpenStreamAdGuard:guard,OpenStreamAdRules:skip,OpenStreamOverlayRules:overlays}=adContext.window;
+assert.ok(skip.length>0,'Production player has no active ad fingerprints');
+assert.ok(skip.length+overlays.length<=32);
+assert.ok([...skip,...overlays].every(rule=>guard.isActiveRule(rule)),'Expired or future rules in production');
 assert.ok(eager.length<33&&startupBytes<396099,'Homepage startup budget exceeded');
 console.log('Homepage scripts:',eager.length,'raw bytes:',startupBytes,'gzip estimate:',gzipBytes);
 assert.ok(outputBytes<sourceBytes*.9,'Production scripts must save at least 10% without changing globals');

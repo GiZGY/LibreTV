@@ -173,14 +173,21 @@ export function compileRules(state, baseline, now = new Date()) {
       for (let i = rules.length - 1; i >= 0; i--) if (sequenceId(rules[i].segments) === entry.id) rules.splice(i, 1);
     }
   }
-  const seen = new Set(rules.map(rule => sequenceId(rule.segments)));
+  const seen = new Map(rules.map((rule,index) => [sequenceId(rule.segments),index]));
   for (const entry of Object.values(state.candidates)) {
     const review = entry.review;
-    if (review?.verdict !== 'ad' || Date.parse(review.expiresAt) <= now.getTime() ||
-      review.evidenceDigest !== entry.id || entry.evidenceDigest !== entry.id || seen.has(entry.id)) continue;
-    rules.push({ id: `reviewed-${entry.id.slice(0, 24)}`, reviewedAt: review.reviewedAt,
-      expiresAt: review.expiresAt, segments: entry.segments });
-    seen.add(entry.id);
+    if (review?.verdict !== 'ad' || review.evidenceDigest !== entry.id || entry.evidenceDigest !== entry.id ||
+      sequenceId(entry.segments) !== entry.id) continue;
+    const reviewed=Date.parse(review.reviewedAt),expires=Date.parse(review.expiresAt);
+    if (!(reviewed <= now.getTime() && now.getTime() < expires && expires-reviewed <= 30*86400000)) continue;
+    // A new content review may arrive before expiry. Never extend a rule
+    // merely because the sampler saw it again, or replace a newer verdict.
+    const index=seen.get(entry.id),existing=rules[index];
+    if (existing && !(reviewed > Date.parse(existing.reviewedAt))) continue;
+    const slot=index??rules.length;
+    rules[slot]={ id: existing?.id ?? `reviewed-${entry.id.slice(0, 24)}`, reviewedAt: review.reviewedAt,
+      expiresAt: review.expiresAt, segments: entry.segments };
+    seen.set(entry.id,slot);
   }
   if (rules.length > 32) throw new Error('Player rule capacity exceeded; do not truncate rules silently');
   return rules;

@@ -11,8 +11,15 @@ export function createIntervalStore(query){
   const full=createSyncStore(query);
   return {...full,
     async beginRefresh(today=new Date().toISOString().slice(0,10)){
-      const [draft]=await query("SELECT id::text,version,cursor,coverage FROM catalog_revisions WHERE status='draft'");
-      if(draft){if(!draft.cursor.root||draft.cursor.mode!=='delta')throw fail(409,'完整目录尚未发布');return draft;}
+      const [draft]=await query(`SELECT id::text,version,cursor,coverage,
+        (cursor#>>'{lease,until}')::timestamptz>now() AS busy FROM catalog_revisions WHERE status='draft'`);
+      if(draft){
+        if(!draft.cursor.root||draft.cursor.mode!=='delta')throw fail(409,'完整目录尚未发布');
+        if(draft.busy)throw Object.assign(fail(429,'目录任务正在执行'),{retryAfterMs:60000});
+        delete draft.busy;
+        delete draft.cursor.lease;
+        return draft;
+      }
       const [base]=await query("SELECT id::text,coverage,cursor FROM catalog_revisions WHERE status='ready' AND available ORDER BY catalog_revisions.id DESC LIMIT 1");
       if(!base)throw fail(503,'完整目录尚未发布');
       const cursor=refreshCursor(base,today);if(!cursor)return null;
@@ -27,6 +34,23 @@ export function createIntervalStore(query){
         SELECT $1::jsonb,$2::jsonb WHERE $3::bigint=(SELECT max(id) FROM catalog_revisions WHERE status='ready' AND available)
         ON CONFLICT(status) WHERE status='draft' DO NOTHING RETURNING id::text,version,cursor,coverage`,[JSON.stringify(coverage),JSON.stringify(cursor),base.id]);
       if(!rows.length)throw fail(409,'目录已变化');return rows[0];
+    },
+    async claimSlice(state,owner){
+      // Neon HTTP uses independent transactions. Fence every checkpoint with the
+      // draft version, and leave a bounded lease if a function is terminated.
+      const [claimed]=await query(`UPDATE catalog_revisions SET version=version+1,
+        cursor=jsonb_set(cursor,'{lease}',jsonb_build_object('owner',$3::text,'until',now()+interval '330 seconds'))
+        WHERE id=$1::bigint AND status='draft' AND version=$2 AND cursor->>'mode'='delta' AND cursor ? 'root'
+        AND (NOT cursor ? 'lease' OR (cursor#>>'{lease,until}')::timestamptz<=now())
+        RETURNING id::text,version,cursor,coverage`,[state.id,state.version,owner]);
+      if(!claimed)throw Object.assign(fail(429,'目录任务已被接手'),{retryAfterMs:60000});
+      return claimed;
+    },
+    async releaseSlice(id,owner){
+      // A failed batch can still have committed its successful prefix.
+      const [released]=await query(`UPDATE catalog_revisions SET cursor=cursor-'lease',version=version+1
+        WHERE id=$1::bigint AND status='draft' AND cursor#>>'{lease,owner}'=$2 RETURNING version`,[id,owner]);
+      return released?.version;
     },
     async checkpoint(state,cursor,entries,removed=[]){
       if(!cursor.root)return full.checkpoint(state,cursor,entries,removed);
@@ -52,7 +76,7 @@ export function createIntervalStore(query){
     },
     async publishRefresh(state){
       if(!state.cursor.root||state.cursor.mode!=='delta'||state.cursor.through!==state.coverage.through)throw fail(409,'目录范围无效');
-      const rows=await query(`UPDATE catalog_revisions r SET status='ready',published_at=now()
+      const rows=await query(`UPDATE catalog_revisions r SET status='ready',published_at=now(),cursor=cursor-'lease'
         WHERE r.id=$2::bigint AND r.version=$3 AND status='draft' AND cursor->>'complete'='true'
         AND cursor->>'root'=$1::text AND cursor->>'through'=coverage->>'through'
         AND jsonb_array_length(cursor->'queue')=0 AND jsonb_array_length(cursor->'items')=0

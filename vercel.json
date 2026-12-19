@@ -4,6 +4,15 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build:new-ui",
   "outputDirectory": "public",
+  "functions": {
+    "api/catalog/refresh.mjs": {"maxDuration": 30},
+    "api/catalog/refresh-worker.mjs": {
+      "maxDuration": 300,
+      "experimentalTriggers": [
+        {"type": "queue/v2beta", "topic": "catalog-delta-v2", "maxConcurrency": 1, "maxDeliveries": 8, "retryAfterSeconds": 60}
+      ]
+    }
+  },
   "headers": [
     {
       "source": "/static/(.*)",

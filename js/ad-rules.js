@@ -1,6 +1,227 @@
 // Only visually confirmed, complete media sequences belong in this allowlist.
 window.OpenStreamAdRules = [
     {
+        "id": "reviewed-3b8f9df575fe1586efd3a8da",
+        "reviewedAt": "2026-12-18T12:56:44.991Z",
+        "expiresAt": "2027-01-17T12:56:44.991Z",
+        "segments": [
+            {
+                "duration": 7.933333,
+                "sha256": "13b8ae0bf0f814cecfa6f16b46a4d0737479dcb24bff23da639f349e27b4e5b5"
+            },
+            {
+                "duration": 8.333333,
+                "sha256": "db331fdefeac820f38c0b824fe79176b80eedc25aa6c57125afcc6cde830385b"
+            },
+            {
+                "duration": 1.3,
+                "sha256": "3d68d65017a70073e2a30c647d015cecc0b55b1f1fdaa952dc51db86284e8ddb"
+            }
+        ]
+    },
+    {
+        "id": "reviewed-49fa1c9ed5c938c4aee6da27",
+        "reviewedAt": "2026-12-18T12:56:44.991Z",
+        "expiresAt": "2027-01-17T12:56:44.991Z",
+        "segments": [
+            {
+                "duration": 7.933333,
+                "sha256": "14e68ac0ffae75133f39ddd4b9ff21b277992e2eb5856aab3f74338f8266d9d5"
+            },
+            {
+                "duration": 8.333333,
+                "sha256": "0b5242bb1084a3d281cf32ee6560e67c88b44fbbb11f1e1b180dcfa8e6c0526d"
+            },
+            {
+                "duration": 1.3,
+                "sha256": "5e3c5dcae80b3955f9d61260791f1075f2203bec6e93c8070db5ff3010b57a80"
+            }
+        ]
+    },
+    {
+        "id": "reviewed-0bf4e690630fb923db44a46c",
+        "reviewedAt": "2026-12-18T12:49:52.515Z",
+        "expiresAt": "2027-01-17T12:49:52.515Z",
+        "segments": [
+            {
+                "duration": 3,
+                "sha256": "639d397a83c2315ceea9a8ede5479d548c310b28b62ce97600931cce8d824c3a"
+            },
+            {
+                "duration": 3,
+                "sha256": "ccb6f8e1ad2570733cfe497405bf2fdfb03b59eeec57055d2291bb5935f34651"
+            },
+            {
+                "duration": 3,
+                "sha256": "ca92b14f1ed81eda37549d78681d4a53b0289e0272cf8d8c08ee830e457b5814"
+            },
+            {
+                "duration": 3,
+                "sha256": "858533dc8a157e34136b5683954764dc07605e4faf8bc6ceed00d42bb512fdcb"
+            },
+            {
+                "duration": 3,
+                "sha256": "d978dd4bb01674b1ad7b8ab08fe47ee015f45b004c655764d6f115962b00de16"
+            },
+            {
+                "duration": 3,
+                "sha256": "d806ab34e5b1a85b593682cfe59f3ce216a82af6a40cdddb1990149a34e02e27"
+            },
+            {
+                "duration": 3,
+                "sha256": "a30dcb747d2211a83e65ae3fd72b255c588c875ed5e9c1f55fce1ab5b814be3e"
+            },
+            {
+                "duration": 3,
+                "sha256": "3481000560c882e1a028dd3fb4a2c506a5c70fbda9d443efe86759501b931222"
+            },
+            {
+                "duration": 2.04,
+                "sha256": "3ca0dc578b52c3513682b8fc97f1163da825eb5b5f3bf622c30c5985590204a2"
+            }
+        ]
+    },
+    {
+        "id": "reviewed-4a8c67f2ae0a241c3dad7af2",
+        "reviewedAt": "2026-12-18T12:49:52.515Z",
+        "expiresAt": "2027-01-17T12:49:52.515Z",
+        "segments": [
+            {
+                "duration": 5,
+                "sha256": "65e59502e8a5c954debd877198ee95ff297bdede6ae05c467fee45a9683f5aef"
+            },
+            {
+                "duration": 5,
+                "sha256": "a69cfb4f64beba843fa39cc3d1071bfa5c28291f76a41749f86c414fa3a2409f"
+            },
+            {
+                "duration": 5,
+                "sha256": "39f5bc29ed4feaa91031ea6cb752eff16fdee45aa5099e7037384b0b357d4f08"
+            },
+            {
+                "duration": 2.567,
+                "sha256": "d863453c2493ff6f2133a4cb9cf9278d714a3880654ab8512f19feb8777ef3fb"
+            }
+        ]
+    },
+    {
+        "id": "reviewed-4ad51fb5ce6834a72b6d62ff",
+        "reviewedAt": "2026-12-18T12:49:52.515Z",
+        "expiresAt": "2027-01-17T12:49:52.515Z",
+        "segments": [
+            {
+                "duration": 3.333,
+                "sha256": "be1ba7c7f4a4f9ed30648284525224ee4cb9be05bc20538ceea986caaedb5961"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "6470b8115930504da80f77e7cad6ea999b1d777208def9187facf024037d20c0"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "9c3dfc96c4dddb596f4ee228c883d7d23ee52a48f63aaef177619fd8a257530f"
+            },
+            {
+                "duration": 2.933,
+                "sha256": "308a8a92388f5e52f537a03026f92e1edfd714bdcc7c9a04d4f9a90b75d7bafb"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "d305456f29ce8c71dbb31584f4c3fb530ce65eaee1bc85bdd036cb11da0d268d"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "a5085f070aa8ce0ba6afb07399950b43ccefc1d7106af7bc3b2abd4d803478ea"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "40f0f37622e2f2955196114ed0d8042ae500e936635e554aaefd5505baea6a34"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "c0312567458c5b60d0468b867926d97c10027092f963acdae3f425697d632183"
+            },
+            {
+                "duration": 1.3,
+                "sha256": "add69dcf61d8ef419d78721dfdcc2509b3875d94e65ee331a3ab92f1fd47548f"
+            }
+        ]
+    },
+    {
+        "id": "reviewed-edbaf859b3257dba1db6002d",
+        "reviewedAt": "2026-12-18T12:49:52.515Z",
+        "expiresAt": "2027-01-17T12:49:52.515Z",
+        "segments": [
+            {
+                "duration": 3.333,
+                "sha256": "9306fa38c8904e848c7a07e7480760a4342fca2bc5510cdb47db39a8b1663ab6"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "f0d59c3a8c7deeccea5b8e0754721e255ac30ea307c380098b48706e517d3f19"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "fb1c51cbd4a453396275af7bff1cbefeab497ae08b3ac1287c6dc2ee2e3dc3a3"
+            },
+            {
+                "duration": 2.933,
+                "sha256": "b772d6591d1715aa66516b710206787396f6951b3c910bbbbd15509279b86557"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "b1b8c2d72e8771db0f887160f62914c0a4341720ecbf23204230630b0027a256"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "b3f0fa1367362da34524af9df5937a16eed799594d6d0883153463b2004832c4"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "a205609bc98491e877b8ef48750b3da7791a79ed08f747d74c37f55ecf4c2195"
+            },
+            {
+                "duration": 1.667,
+                "sha256": "8a64f4adc55c41f0fd206ece9d45347a310f463ae4227ee976b6455094a1a7f7"
+            },
+            {
+                "duration": 1.3,
+                "sha256": "3c93cc1f03f29a46c6514a22f423d80741b2f171c3414cc4fb79dd8f09d07ed0"
+            }
+        ]
+    },
+    {
+        "id": "reviewed-8c77b61f21ca54f33e020005",
+        "reviewedAt": "2026-12-18T12:49:52.515Z",
+        "expiresAt": "2027-01-17T12:49:52.515Z",
+        "segments": [
+            {
+                "duration": 3,
+                "sha256": "5be4434f965a961692bb74c8e14fb1c930d52eccd0da362bd5c7797e4d0bb5bd"
+            },
+            {
+                "duration": 3,
+                "sha256": "a9ff98cc4ce585ce8ed41bd9d43c98cff93645aa7ab38f661f22df92b5cdaec3"
+            },
+            {
+                "duration": 5,
+                "sha256": "ab084d4404dff71c2763dda0b5bdb1f17408b40dfd20cb9f6c4c667e490b253f"
+            },
+            {
+                "duration": 3,
+                "sha256": "275ee8871194c15fb9e18d4772b3b16eeaa0b03208e13a628f0bdf62191d43e4"
+            },
+            {
+                "duration": 3,
+                "sha256": "1459d5e3036693a828b6807f52b184a73b22836ded859f1d73b73fb0d5217013"
+            },
+            {
+                "duration": 0.64,
+                "sha256": "7f59f58a4399bf54a816e9c1404194dbbc398c6dc6e3939762ed2b33def2ba6e"
+            }
+        ]
+    },
+    {
         "id": "verified-media-20260906-01",
         "reviewedAt": "2026-09-06",
         "expiresAt": "2026-10-06T00:00:00Z",
@@ -383,6 +604,22 @@ window.OpenStreamAdRules = [
 
 // Programme-containing overlays: quality signals only, never skip intervals.
 window.OpenStreamOverlayRules = [
+    {
+        "id": "overlay-4c08f229c81f534465d30078",
+        "action": "report_overlay",
+        "reviewedAt": "2026-12-18T12:56:44.991Z",
+        "expiresAt": "2027-01-17T12:56:44.991Z",
+        "segments": [
+            {
+                "duration": 5.291667,
+                "sha256": "c910987fcf509530c86979873c40a5ca5682471023343819b07c470d5eb96691"
+            },
+            {
+                "duration": 5.458333,
+                "sha256": "3261140b4dae729c9b3e232ceef74e28645ad30b150ec321633c8fc2d2602702"
+            }
+        ]
+    },
     {
         "id": "overlay-f2418990cc365c8f80ee59a5",
         "action": "report_overlay",

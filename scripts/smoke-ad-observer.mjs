@@ -129,6 +129,14 @@ try {
   reviewCandidate(entry, review);
   const rules = compileRules(store.state, []);
   assert.equal(rules.length, 1);
+  const old={...rules[0],id:'prior-review',reviewedAt:new Date(now-86400000).toISOString(),
+    expiresAt:new Date(now.getTime()+3600000).toISOString()};
+  const refreshed=compileRules(store.state,[old],now);
+  assert.deepEqual(refreshed,[{...rules[0],id:old.id}],'re-review before expiry updates in place and keeps the rule ID');
+  assert.notEqual(old.expiresAt,refreshed[0].expiresAt);
+  const later={...old,reviewedAt:new Date(now.getTime()+1000).toISOString()};
+  assert.deepEqual(compileRules(store.state,[later],new Date(now.getTime()+2000)),[later]);
+  assert.equal(compileRules(store.state,[],new Date(now.getTime()-1)).length,0,'a future review is not effective');
   assert.throws(() => compileRules({ candidates: {} }, Array.from({ length: 33 }, (_, i) => ({ ...rules[0], id: String(i) }))), /capacity/);
   assert.equal(sequenceId(rules[0].segments), id);
   assert.equal((await validateRules(rules)).status, 'passed');
@@ -161,6 +169,7 @@ try {
   assert.equal(compileRules(store.state, [], new Date(Date.now() + 2 * 86400000)).length, 0, 'sampling does not renew review expiry');
   await fs.writeFile(path.join(directory, 'evidence', id, '0.bin'), 'tampered');
   await assert.rejects(store.verifyEvidence(entry), /Evidence changed/);
+  await assert.rejects(exportRelease(store), /Evidence changed/);
   await store.save(); await store.close(); store = await openStore(directory);
   assert.equal(store.state.runs, 1);
   assert.equal(Object.keys(store.state.candidates).length, 1);

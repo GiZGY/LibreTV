@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { transform } from 'esbuild';
 import {titleForms} from './title-forms.mjs';
+import {currentRuleBundle,validateRuleBundle} from '../services/ad-observer/rule-gate.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const output=path.join(root,'public');
 const core=['config.js','content-kind.js','proxy-auth.js','source-catalog.js','search.js','source-health.js','source-adapter.js','result-aggregator.js','streaming-search.js','ad-rules.js','ad-guard.js','native-ad-timelines.js','native-ad-evidence.js','native-ad-guard.js','native-ad-verifier.js','native-ad-transport.js','native-ad-session.js'];
@@ -12,7 +13,17 @@ await fs.rm(output,{recursive:true,force:true});
 await fs.mkdir(path.join(output,'core'),{recursive:true});
 let sourceBytes=0,outputBytes=0;
 async function emit(source,destination){
- const input=await fs.readFile(path.join(root,source),'utf8');
+ let input=await fs.readFile(path.join(root,source),'utf8');
+ if(source==='js/ad-rules.js'){
+  // Keep archival replay fixtures out of the production player.
+  const {rules,overlayRules}=await currentRuleBundle();
+  await validateRuleBundle(rules,overlayRules);
+  const expiring=rules.filter(rule=>Date.parse(rule.expiresAt)<=Date.now()+7*86400000).length;
+  console.log('Reviewed ad fingerprints:',rules.length,'skip,',overlayRules.length,'overlay only');
+  if(!rules.length)console.warn('No active ad skipping rules; review fingerprints before release.');
+  else if(expiring)console.warn('Ad fingerprints expiring within seven days:',expiring);
+  input='window.OpenStreamAdRules='+JSON.stringify(rules)+';window.OpenStreamOverlayRules='+JSON.stringify(overlayRules)+';';
+ }
  // Classic scripts share globals: preserve identifiers and script boundaries.
  const {code}=await transform(input,{loader:source.endsWith('.css')?'css':'js',minifyWhitespace:true,minifySyntax:false,minifyIdentifiers:false,legalComments:'inline',charset:'utf8'});
  sourceBytes+=Buffer.byteLength(input);outputBytes+=Buffer.byteLength(code);

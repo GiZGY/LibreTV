@@ -45,6 +45,7 @@ for(const [rate,aspect] of [[1,'4:3'],[1.5,'16:9'],[2,'4:3']])test('HLS fullscre
  await page.locator('[data-player-episode="3"]').click();await retained(page,'native',3,rate);
  await page.locator('video').evaluate(v=>{v.currentTime=v.duration-4.8;});await check(4);
  await page.locator('.player-bottom-trigger[data-player-panel="lines"]').click();
+ await expect(page.locator('#watch-player .art-progress-tip')).toHaveCSS('pointer-events','none');
  await page.locator('[data-player-line="1"]').click();await check(4,'qa:2');
  await page.locator('.art-control-fullscreen').click();
 });
