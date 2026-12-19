@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {randomBytes} from 'node:crypto';
 import {PGlite} from '@electric-sql/pglite';
+import {QueueClient} from '@vercel/queue';
 import {createSyncStore,indexEntry} from '../server/catalog-sync.mjs';
 import {createIntervalStore} from '../server/catalog-intervals.mjs';
 import {createIndexReader} from '../server/catalog-index.mjs';
 import {freshness,transition,verifyDelta} from '../server/catalog-health.mjs';
 import {advanceCatalogSlice} from '../server/catalog-slice.mjs';
-import {catalogDelivery} from '../server/catalog-queue.mjs';
+import {catalogDelivery,catalogTopic} from '../server/catalog-queue.mjs';
 
 test('only the complete UTC watermark counts, even if a process is still active',()=>{
   const now=Date.parse('2026-12-14T00:00:00Z');
@@ -121,9 +123,9 @@ test('bounded slices fence concurrent writers, resume, validate and publish only
 test('queue adapter: auth, duplicate day, lost hand-off, redelivery and UTC rollover',()=>
   withCatalog(async({q,ready})=>{
     const previous=await ready(),messages=new Map(),events=[];
-    let retry,calls=0,time=Date.parse('2026-12-12T23:59:58Z'),offline=false;
+    let retry,consume,calls=0,time=Date.parse('2026-12-12T23:59:58Z'),offline=false;
     const queue={
-      handleNodeCallback(fn,options){retry=options.retry;assert.equal(options.visibilityTimeoutSeconds,360);return fn;},
+      handleNodeCallback(fn,options){consume=fn;retry=options.retry;assert.equal(options.visibilityTimeoutSeconds,360);return fn;},
       async send(topicName,body,options){
         if(offline)throw Error('private delivery failure');
         assert.deepEqual(Object.keys(body).sort(),['day','part','proof']);
@@ -157,37 +159,98 @@ test('queue adapter: auth, duplicate day, lost hand-off, redelivery and UTC roll
     const [[body,meta]]=[...messages.values()];
     assert.equal(body.day,'2026-12-12');
     for(const change of [{proof:'x'.repeat(64)},{day:'2026-12-11'},{part:1},{part:NaN}])
-      await assert.rejects(delivery.worker({...body,...change},meta),{status:403});
-    await assert.rejects(delivery.worker(body,{topicName:'other'}),{status:403});
+      await assert.rejects(consume({...body,...change},meta),{status:403});
+    await assert.rejects(consume(body,{topicName:'other'}),{status:403});
     assert.equal(calls,0);
     offline=true;
-    await assert.rejects(delivery.worker(body,meta),e=>e.status===503&&!e.message.includes('private'));
+    await assert.rejects(consume(body,meta),e=>e.status===503&&!e.message.includes('private'));
     assert.equal((await ready()).revision,previous.revision);
     const prefix=calls;
     assert.ok(prefix>0);
     offline=false;
-    await delivery.worker(body,meta);
+    await consume(body,meta);
     assert.equal((await ready()).coverage.through,'2026-12-11');
-    await delivery.worker(body,meta);
+    await consume(body,meta);
     assert.equal(calls,prefix);
 
     assert.equal(await invoke(delivery,auth),202);
     const [today,todayMeta]=[...messages.values()].at(-1);
     assert.equal(today.day,'2026-12-13');
-    await delivery.worker(today,todayMeta);
+    await consume(today,todayMeta);
     assert.equal(messages.size,3);
     const next=[...messages.values()].at(-1);
     assert.equal(next[0].day,today.day);assert.equal(next[0].part,1);
-    await delivery.worker(...next);
-    await delivery.worker(...next);
+    await consume(...next);
+    await consume(...next);
     assert.equal((await ready()).coverage.through,'2026-12-12');
     assert.deepEqual(retry({status:429,retryAfterMs:66200},{deliveryCount:1}),{afterSeconds:67});
     assert.deepEqual(retry({status:503},{deliveryCount:2}),{afterSeconds:60});
     for(const [status,deliveryCount] of [[507,1],[409,1],[502,6],[401,1]])
       assert.deepEqual(retry({status,message:'private'},{deliveryCount}),{acknowledge:true});
-    assert.equal(events.length,4);
+    assert.equal(events.filter(e=>e.event==='catalog-enqueue-failed').length,1);
+    assert.equal(events.filter(e=>e.event==='catalog-delivery-stopped').length,4);
     assert.ok(!JSON.stringify(events).includes('private'));
     assert.ok(!JSON.stringify([...messages]).includes(env.CRON_SECRET));
+  }));
+
+test('Vercel Node delivery: protected entry points, signed handoff before ACK, no secrets in progress',t=>
+  withCatalog(async({q,ready})=>{
+    const config=JSON.parse(await readFile(new URL('../vercel.json',import.meta.url),'utf8'));
+    const worker=config.functions['api/catalog/refresh-worker.mjs'];
+    assert.equal(worker.maxDuration,300);
+    assert.equal(worker.experimentalTriggers.length,1);
+    assert.equal(worker.experimentalTriggers[0].type,'queue/v2beta');
+    assert.equal(worker.experimentalTriggers[0].topic,catalogTopic);
+    assert.equal(worker.experimentalTriggers[0].maxConcurrency,1);
+    const env={VERCEL_ENV:'production',CATALOG_INTERVAL_ENABLED:'1',CATALOG_INDEX_ENABLED:'1',CRON_SECRET:randomBytes(32).toString('hex')};
+    const queue=new QueueClient({region:'iad1',token:randomBytes(24).toString('hex'),deploymentId:null,
+      resolveBaseUrl:()=>new URL('http://127.0.0.1:2')});
+    const events=[],pending=[],logs=[];
+    t.mock.method(globalThis,'fetch',async (url,init)=>{
+      assert.equal(new URL(url).origin,'http://127.0.0.1:2');
+      if(init.method==='POST'){
+        const body=JSON.parse(Buffer.from(init.body).toString('utf8'));
+        assert.equal(init.headers.get('Vqs-Idempotency-Key'),[catalogTopic,body.day,body.part].join(':'));
+        assert.equal(init.headers.get('Vqs-Retention-Seconds'),'86400');
+        pending.push(body);
+        events.push('send-'+body.part);
+        return Response.json({messageId:'test-'+body.part});
+      }
+      assert.equal(init.method,'DELETE');
+      events.push('ack');
+      return new Response(null,{status:204});
+    });
+    const record=event=>logs.push(event);
+    const delivery=catalogDelivery({env,queue,query:q,now:()=>Date.parse('2026-12-12T01:15:00Z'),
+      request:async url=>{
+        const id=Number(url.pathname.split('/').pop());
+        return id?{id,release_date:'2026-01-01',title:'样本',name:'样本',vote_count:100,vote_average:8}:{results:[],total_pages:0};
+      },progress:record,report:record});
+    const invoke=async(route,method,headers,body)=>{
+      let status;
+      await route({method,headers,body},{setHeader(k,v){assert.match(v,/no-store/);},status(code){status=code;return this;},end(){},json(){}});
+      return status;
+    };
+    assert.equal(await invoke(delivery.start,'GET',{}),401);
+    assert.equal(await invoke(delivery.worker,'GET',{}),405);
+    assert.equal(await invoke(delivery.worker,'POST',{}),403);
+    assert.equal(await invoke(delivery.start,'GET',{authorization:'Bearer '+env.CRON_SECRET,'user-agent':'vercel-cron/1.0'}),202);
+    const headers={'ce-type':'com.vercel.queue.v2beta','ce-vqsqueuename':catalogTopic,'ce-vqsconsumergroup':'tests',
+      'ce-vqsmessageid':'test-0','ce-vqsreceipthandle':'fixture','ce-vqsdeliverycount':'1','content-type':'application/json'};
+    const first=pending[0];
+    assert.equal(await invoke(delivery.worker,'POST',headers,{...first,part:1}),403);
+    assert.equal(await invoke(delivery.worker,'POST',{...headers,'ce-vqsqueuename':'other'},first),403);
+    assert.deepEqual(events,['send-0']);
+    for(let n=0;n<2;n++){
+      const body=pending.shift();
+      assert.equal(body.part,n);
+      assert.equal(await invoke(delivery.worker,'POST',{...headers,'ce-vqsmessageid':'test-'+n},body),200);
+    }
+    assert.deepEqual(events,['send-0','send-1','ack','ack']);
+    assert.equal(logs[0].scheduled,true);
+    assert.equal(logs.at(-1).status,'published');
+    assert.ok(!JSON.stringify(logs).includes(env.CRON_SECRET)&&!JSON.stringify(logs).includes(first.proof));
+    assert.equal((await ready()).coverage.through,'2026-12-11');
   }));
 
 test('a slow upstream yields at a checkpoint, without advancing the ready watermark',()=>

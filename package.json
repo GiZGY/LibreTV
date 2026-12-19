@@ -69,6 +69,7 @@
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
     "@vercel/functions": "^3.9.9",
+    "@vercel/queue": "0.12.1",
     "compression": "^1.8.1",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",
@@ -86,6 +87,9 @@
     "tailwindcss": "^4.3.3"
   },
   "overrides": {
-    "@parcel/watcher": "^2.6.0"
+    "@parcel/watcher": "^2.6.0",
+    "@vercel/queue": {
+      "minimatch": "11.0.19"
+    }
   }
 }
