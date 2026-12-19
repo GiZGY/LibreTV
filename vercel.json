@@ -4,6 +4,9 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build:new-ui",
   "outputDirectory": "public",
+  "crons": [
+    {"path": "/api/catalog/refresh", "schedule": "15 1 * * *"}
+  ],
   "functions": {
     "api/catalog/refresh.mjs": {"maxDuration": 30},
     "api/catalog/refresh-worker.mjs": {

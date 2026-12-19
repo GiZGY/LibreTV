@@ -196,6 +196,9 @@ test('queue adapter: auth, duplicate day, lost hand-off, redelivery and UTC roll
 test('Vercel Node delivery: protected entry points, signed handoff before ACK, no secrets in progress',t=>
   withCatalog(async({q,ready})=>{
     const config=JSON.parse(await readFile(new URL('../vercel.json',import.meta.url),'utf8'));
+    const schedules=config.crons.filter(job=>job.path.startsWith('/api/catalog/'));
+    assert.deepEqual(schedules,[{path:'/api/catalog/refresh',schedule:'15 1 * * *'}]);
+    assert.equal(config.functions['api/catalog/refresh.mjs'].maxDuration,30);
     const worker=config.functions['api/catalog/refresh-worker.mjs'];
     assert.equal(worker.maxDuration,300);
     assert.equal(worker.experimentalTriggers.length,1);
