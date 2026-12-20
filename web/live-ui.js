@@ -466,7 +466,11 @@
     document.querySelectorAll('[data-search-filter]').forEach(select=>select.addEventListener('change',()=>{filters[select.dataset.searchFilter]=select.value;searchConditions.set(query,{...filters});if(searchConditions.size>8)searchConditions.delete(searchConditions.keys().next().value);applyFilters();}));
     const typeSelect=document.querySelector('[data-search-filter="type"]');typeSelect.value=filters.type;
     const cacheKey=JSON.stringify([query,data.sources()]),cached=recentSearchViews.get(cacheKey);
-    if(cached&&Date.now()-cached.time<300000){rankedTitle=cached.title;addFilms(cached.ids.map(id=>films.find(f=>f.id===id)).filter(Boolean),false);$('#search-progress').textContent='“'+query+'” · '+cached.ids.length+' 部影片';return;}
+    if(cached&&Date.now()-cached.time<300000){
+      const byId=indexFilms();
+      rankedTitle=cached.title;addFilms(cached.ids.map(id=>byId.get(id)).filter(Boolean),false);
+      $('#search-progress').textContent='“'+query+'” · '+cached.ids.length+' 部影片';return;
+    }
     const resolved=await data.resolveSearchTitle(query,films,signal);
     if(signal.aborted||token!==generation)return;
     rankedTitle=resolved;

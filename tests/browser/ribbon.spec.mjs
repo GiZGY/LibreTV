@@ -95,12 +95,14 @@ test('visible posters and repeated favorite clicks remain usable after a loop',a
  await openRibbon(page);await phase(page,(await period(page))+.001,true);
  const card=page.locator('.film-ribbon-group').first().locator('.poster-card').first(),favorite=card.locator('button'),link=card.locator('a');
  const id=await favorite.getAttribute('data-id'),href=await link.getAttribute('href');
+ const otherIcon=await page.locator(`.film-ribbon [data-action="favorite"]:not([data-id="${id}"]) svg`).first().elementHandle();
  const box=await card.boundingBox();await page.mouse.move(box.x+80,box.y+100);
  // Pause through real hover, then use pointer clicks rather than waiting for an animated control to be stable.
  await expect.poll(()=>card.evaluate(c=>c.closest('.film-ribbon-track').getAnimations()[0].playState)).toBe('paused');
  const button=await favorite.boundingBox();await page.mouse.click(button.x+button.width/2,button.y+button.height/2,{clickCount:2});await expect(favorite).toHaveAttribute('aria-pressed','false');
  const nextButton=await favorite.boundingBox();await page.mouse.click(nextButton.x+nextButton.width/2,nextButton.y+nextButton.height/2);await expect(favorite).toHaveAttribute('aria-pressed','true');
  for(const button of await page.locator(`.film-ribbon [data-action="favorite"][data-id="${id}"]`).all())await expect(button).toHaveAttribute('aria-pressed','true');
+ expect(await otherIcon.evaluate(node=>node.isConnected)).toBe(true);
  const poster=await card.locator('.poster-art').boundingBox();await page.mouse.click(poster.x+80,poster.y+100);await expect.poll(()=>new URL(page.url()).hash).toBe(href);
 });
 

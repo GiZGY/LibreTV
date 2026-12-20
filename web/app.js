@@ -116,8 +116,23 @@ function historyRow({film:f,record:r}){
  return `<article class="history-item"><img ${posterAttributes(f,'80px')} loading="lazy" referrerpolicy="no-referrer" alt="${esc(f.name)}"><div class="history-copy"><h3>${esc(f.name)}</h3><time datetime="${r.watchedAt||''}">${watchedTime(r.watchedAt)}</time><p>${episode} · ${watchedComplete(r)?'已看完':r.duration?'看到 '+playbackTime(r.position)+' / '+playbackTime(r.duration):'进度未知'}</p><div class="progress" role="progressbar" aria-label="观看进度" aria-valuenow="${Math.round(progress)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${progress}%"></i></div></div><div class="history-actions">${updatedEpisodeLink(f)}<a href="#player/${f.id}" data-action="resume-history" data-id="${f.id}" class="primary">${watchedComplete(r)?'重新观看':'继续观看'}</a><button class="remove" data-action="remove-history" data-id="${f.id}" aria-label="移除${esc(f.name)}的观看记录">移除</button></div></article>`;
 
 }
+// Build per operation: sync and import can replace the list. Keep the first legacy match.
+function indexFilms(){
+ const byId=new Map();
+ for(const film of films){
+  const id=film.id;
+  if(!byId.has(id))byId.set(id,film);
+ }
+ return byId;
+}
 function historyPage(){
- const records=history.map(id=>({film:films.find(f=>f.id===id),record:historyMetadata[id]||{}})).filter(x=>x.film&&!window.OpenStreamContent?.trailerRecord(x.record)&&(!window.OPENSTREAM_LIVE||!window.LiveData||LiveData.allowed(x.film))).sort((a,b)=>new Date(b.record.watchedAt||0)-new Date(a.record.watchedAt||0));
+ const byId=history.length?indexFilms():null,records=[];
+ for(const id of history){
+  const film=byId.get(id),record=historyMetadata[id]||{};
+  if(!film||window.OpenStreamContent?.trailerRecord(record)||(window.OPENSTREAM_LIVE&&window.LiveData&&!LiveData.allowed(film)))continue;
+  records.push({film,record,stamp:new Date(record.watchedAt||0).getTime()});
+ }
+ records.sort((a,b)=>b.stamp-a.stamp);
  const groups=new Map(['今天','昨天','近 7 天','7 天以前'].map(label=>[label,[]]));
  for(const row of records)groups.get(historyBucket(row.record)).push(row);
  const sections=[...groups].filter(([,rows])=>rows.length).map(([label,rows])=>{
@@ -257,21 +272,34 @@ window.addEventListener('hashchange',async()=>{
 
 function removeHistory(id){
  const prior=history.slice(),progress={...historyMetadata},removed=prior.filter(key=>!id||key===id);
- const records=new Map(removed.map(key=>[key,{film:films.find(f=>f.id===key),progress:progress[key]}]));
+ if(!removed.length)return;
+ const byId=indexFilms(),records=new Map(removed.map(key=>[key,{film:byId.get(key),progress:progress[key]}]));
  for(const key of removed)delete progress[key];
- if(!removed.length||!changeLibrary({watching:prior.filter(key=>!records.has(key)),progress}))return;
+ if(!changeLibrary({watching:prior.filter(key=>!records.has(key)),progress}))return;
  undoHistory={prior,records};render();showUndo();
 }
 function restoreHistory(){
- const {prior,records}=undoHistory,watching=history.slice(),progress={...historyMetadata};
- for(const key of prior){
-  const record=records.get(key);if(!record||watching.includes(key)||!record.film)continue;
-  if(!films.some(f=>f.id===key))films.push(record.film);
-  const next=prior.slice(prior.indexOf(key)+1).find(k=>watching.includes(k));
-  watching.splice(next?watching.indexOf(next):watching.length,0,key);
+ const {prior,records}=undoHistory,progress={...historyMetadata};
+ const present=new Set(history),byId=indexFilms(),before=new Map(),initialLength=films.length;
+ // Anchor each removed run to the next surviving title without moving newer synced rows.
+ let pending=[];
+ for(const key of new Set(prior)){
+  if(present.has(key)){
+   if(pending.length){before.set(key,pending);pending=[];}
+   continue;
+  }
+  const record=records.get(key);if(!record?.film)continue;
+  if(!byId.has(key)){films.push(record.film);byId.set(key,record.film);}
+  pending.push(key);
   if(record.progress&&!progress[key])progress[key]=record.progress;
  }
- if(!changeLibrary({watching,progress}))return;
+ const watching=[];
+ for(const key of history){
+  if(before.has(key)){watching.push(...before.get(key));before.delete(key);}
+  watching.push(key);
+ }
+ watching.push(...pending);
+ if(!changeLibrary({watching,progress})){films.length=initialLength;return;}
  undoHistory=null;if(location.hash==='#history'||['','#home'].includes(location.hash))render();toast('已恢复观看记录');
 }
 function showUndo(){
@@ -320,13 +348,20 @@ darkMode.addEventListener('change',()=>{applyTheme(darkMode.checked);save('darkM
 
 
 let favoriteUndoId=null;
-function syncFavoriteButtons(){
+function syncFavoriteButtons(changedId){
+ const byId=changedId?null:indexFilms(),changed=changedId&&films.find(f=>f.id===changedId);
  document.querySelectorAll('[data-action="favorite"]').forEach(button=>{
-  const active=favorites.has(button.dataset.id);
-  button.setAttribute('aria-pressed',String(active));
-  const compact=button.classList.contains('quick-favorite');
-  button.innerHTML=icon('bookmark')+(compact?'':active?'已收藏':'加入收藏');
-  if(compact)button.setAttribute('aria-label',(active?'取消收藏':'收藏')+(films.find(f=>f.id===button.dataset.id)?.name||'影片'));
+  const id=button.dataset.id;
+  if(changedId&&id!==changedId)return;
+  const active=favorites.has(id),compact=button.classList.contains('quick-favorite');
+  if(button.getAttribute('aria-pressed')!==String(active)){
+   button.setAttribute('aria-pressed',String(active));
+   if(!compact)button.innerHTML=icon('bookmark')+(active?'已收藏':'加入收藏');
+  }
+  if(compact){
+   const film=changedId?changed:byId.get(id),label=(active?'取消收藏':'收藏')+(film?.name||'影片');
+   if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
+  }
  });
 }
 document.addEventListener('openstream:data-restored',event=>{
@@ -356,7 +391,7 @@ function toggleFavorite(id){
  const saved=new Set(favorites),removed=saved.delete(id);
  if(!removed)saved.add(id);
  if(!changeLibrary({saved}))return;
- if(location.hash==='#library')render();else syncFavoriteButtons();
+ if(location.hash==='#library')render();else syncFavoriteButtons(id);
  favoriteUndoId=removed?id:null;
  toast(removed?'已取消收藏':'已加入收藏');
  if(!removed)return;
@@ -368,9 +403,10 @@ function toggleFavorite(id){
 }
 document.addEventListener('click',event=>{
  if(!event.target.closest('[data-action="undo-favorite"]')||!favoriteUndoId)return;
- if(!changeLibrary({saved:new Set(favorites).add(favoriteUndoId)}))return;
+ const id=favoriteUndoId;
+ if(!changeLibrary({saved:new Set(favorites).add(id)}))return;
  favoriteUndoId=null;
- if(location.hash==='#library')render();else syncFavoriteButtons();
+ if(location.hash==='#library')render();else syncFavoriteButtons(id);
  toast('已恢复收藏');
 });
 

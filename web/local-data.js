@@ -129,8 +129,9 @@
   if(membershipChanged){
    const required=new Set([...saved,...watching]),current=location.hash.split('/')[1];
    if(!required.has(changedId)&&changedId)throw Error('进度未保存');
-   const records=films.filter(f=>required.has(f.id)||current===f.id);
-   for(const key of required)if(!favorites.has(key)&&!history.includes(key)&&!records.some(f=>f.id===key))throw Error('影片资料缺失');
+   const records=films.filter(f=>required.has(f.id)||current===f.id),known=new Set(history);
+   for(const record of records)known.add(record.id);
+   for(const key of required)if(!favorites.has(key)&&!known.has(key))throw Error('影片资料缺失');
    writes[p+'filmRecords']=JSON.stringify(records.map(({lines,...film})=>film));
   }
   writeRaw(writes);
