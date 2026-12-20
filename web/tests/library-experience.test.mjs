@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 const read=name=>fs.readFileSync(new URL('../'+name,import.meta.url),'utf8');
+test('resume chooses one valid row in history order on ties without sorting or loading the empty library',()=>{
+ const {api,context}=fixture();
+ context.historyMetadata['film-b']={position:20,duration:100,episode:1,watchedAt:'2026-11-06T00:00:00Z'};
+ let parses=0;context.Date.parse=value=>{parses++;return Date.parse(value);};
+ assert.match(api.continueWatching(),/中文剧集/);
+ assert.equal(parses,2);
+ context.history.reverse();
+ assert.match(api.continueWatching(),/中文电影/);
+ context.history=[];context.load=()=>{throw Error('empty history must not read the watchlist');};
+ assert.equal(api.continueWatching(),'');
+});
 function fixture(){let now=1000000;const values={},events={},session=new Map();const context=vm.createContext({window:{},Date:class extends Date{static now(){return now;}},load:(key,fallback)=>values[key]??fallback,save:(key,value)=>values[key]=value,location:{hash:'#home'},document:{querySelector:()=>null,addEventListener:(name,fn)=>(events[name]||=[]).push(fn)},sessionStorage:{getItem:key=>session.get(key)||null,setItem:(key,value)=>session.set(key,value)},favorites:new Set(['film-a']),history:['film-a','film-b'],films:[{id:'film-a',name:'中文剧集',type:'电视剧',episodes:3},{id:'film-b',name:'中文电影',type:'电影',episodes:1}],historyMetadata:{'film-a':{position:100,duration:100,episode:2,watchedAt:'2026-11-06T00:00:00Z'},'film-b':{position:100,duration:100,episode:1}},watchedComplete:r=>!!r&&r.position/r.duration>=.99,isSeries:f=>f.type==='电视剧',newEpisode:()=>0,posterAttributes:()=>'',esc:String,icon:()=>'',playbackTime:String,card:f=>'<article class="poster-card">'+f.name+'</article>',updatedEpisodeLink:()=>'',render(){},setTimeout,clearTimeout});vm.runInContext(read('library-tools.js'),context);vm.runInContext(read('watchlist.js'),context);return{api:context.window.OpenStreamLibrary,context,values,events,session,tick:ms=>now+=ms};}
 test('only the most recent resumable work becomes a minimal notice',()=>{const{api,context}=fixture();context.historyMetadata['film-b']={position:10,duration:100,episode:1,watchedAt:'2026-11-07T00:00:00Z'};const markup=api.continueWatching();assert.match(markup,/中文电影/);assert.doesNotMatch(markup,/中文剧集|<img|progressbar|全部记录|continue-list|remove-history/);assert.equal((markup.match(/class="continue-notice"/g)||[]).length,1);assert.match(markup,/>继续<\/a>/);assert.match(markup,/关闭继续观看提醒/);});
 test('completed series requests resolved next and completed movies do not prompt',()=>{const{api}=fixture(),markup=api.continueWatching();assert.match(markup,/中文剧集/);assert.match(markup,/data-playback-intent="next"/);assert.doesNotMatch(markup,/data-new-episode=|中文电影/);});

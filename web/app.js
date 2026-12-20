@@ -314,10 +314,10 @@ function updateStripArrows(strip){
  row.querySelector('[data-direction="-1"]').disabled=strip.scrollLeft<2;
  row.querySelector('[data-direction="1"]').disabled=strip.scrollLeft+strip.clientWidth>=strip.scrollWidth-2;
 }
-function observeFilterStrips(){
+function observeFilterStrips(strips=document.querySelectorAll('[data-strip]')){
  stripObserver?.disconnect();
  stripObserver=new ResizeObserver(entries=>{for(const {target} of entries)updateStripArrows(target);});
- for(const strip of document.querySelectorAll('[data-strip]')){
+ for(const strip of strips){
   stripObserver.observe(strip);
   strip.addEventListener('scroll',event=>updateStripArrows(event.currentTarget),{passive:true});
  }
@@ -342,8 +342,18 @@ document.querySelector('.nav-toggle').addEventListener('click',event=>{
 
 const darkMode=document.querySelector('#dark-mode');
 let themeFrame;
-function applyTheme(dark){const root=document.documentElement;root.classList.add('theme-changing');void root.offsetWidth;cancelAnimationFrame(themeFrame);themeFrame=requestAnimationFrame(()=>{themeFrame=requestAnimationFrame(()=>root.classList.remove('theme-changing'));});document.documentElement.dataset.theme=dark?'dark':'light';darkMode.checked=dark;const button=document.querySelector('.theme-toggle');button.setAttribute('aria-label',dark?'切换到日间模式':'切换到夜间模式');button.title=button.getAttribute('aria-label');}
-applyTheme(load('darkMode',false));
+function applyTheme(dark){
+ const root=document.documentElement,theme=dark?'dark':'light';
+ darkMode.checked=dark;
+ if(root.dataset.theme===theme)return;
+ root.classList.add('theme-changing');void root.offsetWidth;
+ cancelAnimationFrame(themeFrame);
+ themeFrame=requestAnimationFrame(()=>{themeFrame=requestAnimationFrame(()=>root.classList.remove('theme-changing'));});
+ root.dataset.theme=theme;
+ const button=document.querySelector('.theme-toggle');
+ button.title=dark?'切换到日间模式':'切换到夜间模式';
+ button.setAttribute('aria-label',button.title);
+}
 darkMode.addEventListener('change',()=>{applyTheme(darkMode.checked);save('darkMode',darkMode.checked);});
 
 
@@ -436,7 +446,7 @@ autoTheme.addEventListener('change',()=>{save('mobileAutoTheme',autoTheme.checke
 mobileThemeQuery.addEventListener('change',refreshAppearance);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(appearanceTimer);else refreshAppearance();});
 window.addEventListener('pagehide',()=>clearTimeout(appearanceTimer));
-window.addEventListener('pageshow',refreshAppearance);
+window.addEventListener('pageshow',event=>{if(event.persisted)refreshAppearance();});
 refreshAppearance();
 
 // Drag the running animation from its current phase; reduced motion uses native scrolling.

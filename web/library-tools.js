@@ -20,15 +20,22 @@
  let dismissed=new Set(),shownNotice=null;
  try{const stored=JSON.parse(sessionStorage.getItem(DISMISS_KEY)||'[]');if(Array.isArray(stored))dismissed=new Set(stored.filter(key=>typeof key==='string').slice(-100));}catch{}
  function continueWatching(){
+  shownNotice=null;
+  if(!history.length)return '';
   const after=(f,r)=>f.lines?.length&&window.OpenStreamEpisodes?OpenStreamEpisodes.nextOrdinal(f,{episodeKey:OpenStreamEpisodes.display(f,r).key}):((r?.episode||1)<(f.episodes||1)?true:null);
   const watchlist=load('watchlist',{}),byId=new Map(films.map(f=>[f.id,f]));
-  const rows=history.map(id=>({f:byId.get(id),r:historyMetadata[id]})).filter(({f,r})=>{
-   if(!f||!r||window.OpenStreamContent?.trailerRecord(r)||watchlist[f.id]?.status==='completed'||window.OPENSTREAM_LIVE&&window.LiveData&&!LiveData.allowed(f))return false;
-   const stamp=Date.parse(r.watchedAt);if(!Number.isFinite(stamp))return false;
-   if(!Number.isFinite(r.position)||!Number.isFinite(r.duration)||r.position<=0||r.duration<=0||r.position>r.duration)return false;
-   return !watchedComplete(r)||isSeries(f)&&after(f,r);
-  }).sort((a,b)=>Date.parse(b.r.watchedAt)-Date.parse(a.r.watchedAt));
-  const latest=rows[0];shownNotice=null;if(!latest)return '';
+  let latest,latestAt=-Infinity;
+  for(const id of history){
+   const f=byId.get(id),r=historyMetadata[id];
+   if(!f||!r)continue;
+   const stamp=Date.parse(r.watchedAt);
+   if(!Number.isFinite(stamp)||stamp<=latestAt)continue;
+   if(!Number.isFinite(r.position)||!Number.isFinite(r.duration)||r.position<=0||r.duration<=0||r.position>r.duration)continue;
+   if(window.OpenStreamContent?.trailerRecord(r)||watchlist[f.id]?.status==='completed'||window.OPENSTREAM_LIVE&&window.LiveData&&!LiveData.allowed(f))continue;
+   if(watchedComplete(r)&&!(isSeries(f)&&after(f,r)))continue;
+   latest={f,r};latestAt=stamp;
+  }
+  if(!latest)return '';
   const {f,r}=latest,key=JSON.stringify([f.id,r.episodeKey||[r.season||1,r.episode||1].join(':'),Math.floor(r.position),watchedComplete(r)]);
   // Dismissing the latest item must not reveal older history one entry at a time.
   if(dismissed.has(key))return '';shownNotice=key;
