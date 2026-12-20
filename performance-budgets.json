@@ -1,4 +1,15 @@
 {
+  "newUI": {
+    "maxExternalScripts": 22,
+    "maxStylesheets": 2,
+    "maxJsBytes": 262000,
+    "maxJsGzipBytes": 89000,
+    "maxCssBytes": 67000,
+    "maxCssGzipBytes": 15000,
+    "maxLazyFiles": 15,
+    "maxLazyBytes": 225000,
+    "maxPublicBytes": 1300000
+  },
   "index": {
     "maxStylesheets": 1,
     "maxExternalScripts": 2,

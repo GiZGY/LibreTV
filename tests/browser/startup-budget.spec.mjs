@@ -1,7 +1,10 @@
 import {test,expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
 import {expectMediaFrame} from './media-assertions.mjs';
+const {newUI:budget}=JSON.parse(readFileSync(new URL('../../performance-budgets.json',import.meta.url),'utf8'));
 
 test('production entry: cold and warm home, static transfer, long tasks and decoded playback',async({page,browserName})=>{
+ const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.setViewportSize({width:1440,height:900});
  await page.addInitScript(()=>{
   const p='openstream_live_';
@@ -38,6 +41,7 @@ test('production entry: cold and warm home, static transfer, long tasks and deco
    return {files:staticFiles.length,transfer:staticFiles.reduce((sum,e)=>sum+e.transferSize,0),home:window.homeAt,longTasks:window.longTasks?.length??null};
   });
   expect(sample.files).toBeGreaterThan(10);
+  expect(sample.files).toBeLessThanOrEqual(budget.maxExternalScripts+budget.maxStylesheets);
   await page.evaluate(()=>{window.startAt=performance.now();location.hash='player/film-benchmark';});
   await expectMediaFrame(page);
   const frame=await page.evaluate(()=>window.frameMs);expect(frame).toBeGreaterThan(0);
@@ -45,5 +49,6 @@ test('production entry: cold and warm home, static transfer, long tasks and deco
   await page.evaluate(()=>location.hash='home');await expect(page.locator('#hero-slot')).toHaveCount(1);
  }
  if(browserName==='chromium')expect(readings[1].transfer).toBeLessThan(readings[0].transfer);
+ expect(errors).toEqual([]);
  console.log('ENTRY_METRICS',JSON.stringify({browserName,readings}));
 });
