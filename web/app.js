@@ -38,19 +38,24 @@ function posterAttributes(f,sizes='(max-width:700px) 44vw, 220px'){
 function scoreClass(value){const n=Number(value);return !Number.isFinite(n)||n<=0?'score-neutral':n>=7?'score-high':'score-neutral';}
 function certificationMarkup(f){const c=f.certification;if(c?.country!=='US'||!['G','PG','PG-13','R','NC-17'].includes(c.label))return '';return `<span class="film-certification ${c.label==='R'?'is-restricted':''}" title="美国电影分级：${esc(c.label)}" aria-label="美国电影分级：${esc(c.label)}">${esc(c.label)}</span>`;}
 const posterMeta=f=>{const description=esc([f.year||'年份未收录',f.genre||f.type].filter(Boolean).join(' / '));return `<span title="${description}">${description}</span>${Number(f.rating)>0?`<span class="poster-score ${scoreClass(f.rating)}" title="${esc(f.ratingSource||'评分')}">${f.ratingSource==='TMDB'?'<span class="rating-provider">TMDB </span>':''}★ ${esc(f.rating)}</span>`:''}${certificationMarkup(f)}`;};
-const card=(f,featured=false)=>window.OPENSTREAM_LIVE&&window.LiveData&&!LiveData.allowed(f)?'':`<article class="poster-card"><a href="${esc(window.LiveDetails?.link(f)||'#detail/'+f.id)}"><div class="poster-art"><img class="poster-ambient" ${posterAttributes(f,featured?'(max-width:700px) 190px, 280px':undefined)} alt="" aria-hidden="true" loading="lazy" referrerpolicy="no-referrer"><img ${posterAttributes(f,featured?'(max-width:700px) 190px, 280px':undefined)} alt="${esc(f.name)}海报" referrerpolicy="no-referrer" loading="${featured?'eager':'lazy'}" width="500" height="750"><span class="play-hint" aria-hidden="true">▷</span></div><h3 title="${esc(f.name)}">${esc(f.name)}</h3><p class="poster-meta">${posterMeta(f)}</p></a><button class="quick-favorite favorite-button" aria-label="${favorites.has(f.id)?'取消收藏':'收藏'}${esc(f.name)}" aria-pressed="${favorites.has(f.id)}" data-action="favorite" data-id="${f.id}">${icon('bookmark')}</button></article>`;
-const grid=list=>{list=list.filter(f=>!window.OPENSTREAM_LIVE||!window.LiveData||LiveData.allowed(f));return list.length?`<div class="poster-grid">${list.map(f=>card(f)).join('')}</div>`:`<div class="empty"><h2>暂时没有找到影片</h2><p>换个关键词，或试试其他筛选条件。</p><button class="primary" data-action="reset">查看全部影片</button></div>`;};
+const card=(f,featured=false)=>{
+ if(window.OPENSTREAM_LIVE&&window.LiveData&&!LiveData.allowed(f))return '';
+ const attributes=posterAttributes(f,featured?'(max-width:700px) 190px, 280px':undefined);
+ return `<article class="poster-card"><a href="${esc(window.LiveDetails?.link(f)||'#detail/'+f.id)}"><div class="poster-art"><img class="poster-ambient" ${attributes} alt="" aria-hidden="true" loading="lazy" referrerpolicy="no-referrer"><img ${attributes} alt="${esc(f.name)}海报" referrerpolicy="no-referrer" loading="${featured?'eager':'lazy'}" width="500" height="750"><span class="play-hint" aria-hidden="true">▷</span></div><h3 title="${esc(f.name)}">${esc(f.name)}</h3><p class="poster-meta">${posterMeta(f)}</p></a><button class="quick-favorite favorite-button" aria-label="${favorites.has(f.id)?'取消收藏':'收藏'}${esc(f.name)}" aria-pressed="${favorites.has(f.id)}" data-action="favorite" data-id="${f.id}">${icon('bookmark')}</button></article>`;
+};
+const grid=list=>{
+ const cards=list.map(f=>card(f)).join('');
+ return cards?`<div class="poster-grid">${cards}</div>`:`<div class="empty"><h2>暂时没有找到影片</h2><p>换个关键词，或试试其他筛选条件。</p><button class="primary" data-action="reset">查看全部影片</button></div>`;
+};
 function chips(items,current,key,style='',labels={}){return items.map(x=>`<button class="chip ${style} ${x===current?'selected':''}" data-filter="${key}" data-value="${x}" aria-pressed="${x===current}">${labels[x]||x}</button>`).join('')}
 function heroMarkup(featured){
- const group=duplicate=>`<div class="film-ribbon-group" ${duplicate?'aria-hidden="true"':''}>${featured.map(film=>{
-  const markup=card(film,true);
-  return duplicate?markup.replace('<a ','<a tabindex="-1" ').replace('<button ','<button tabindex="-1" '):markup;
- }).join('')}</div>`;
- return `<section class="film-ribbon poster-ribbon" aria-label="精选影片"><div class="film-ribbon-track">${group(false)}${group(true)}</div></section>`;
+ const cards=featured.map(film=>card(film,true));
+ const copy=cards.map(markup=>markup.replace('<a ','<a tabindex="-1" ').replace('<button ','<button tabindex="-1" ')).join('');
+ return `<section class="film-ribbon poster-ribbon" aria-label="精选影片"><div class="film-ribbon-track"><div class="film-ribbon-group">${cards.join('')}</div><div class="film-ribbon-group" aria-hidden="true">${copy}</div></div></section>`;
 }
 
 
-let heroRibbonObserver;
+let heroRibbonObserver,stripObserver;
 function setupHeroRibbon(){
  heroRibbonObserver?.disconnect();
  const ribbon=document.querySelector('.film-ribbon'),track=ribbon?.querySelector('.film-ribbon-track');
@@ -237,6 +242,8 @@ for(const event of ['wheel','touchmove','pointerdown'])window.addEventListener(e
 window.addEventListener('keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))cancelRouteRestore();});
 window.addEventListener('scroll',()=>{if(!restoringRoute&&(location.hash||'#home')===previousRoute)routeScroll.set(previousRoute,window.scrollY);},{passive:true});
 window.addEventListener('hashchange',async()=>{
+  heroRibbonObserver?.disconnect();heroRibbonObserver=null;
+  stripObserver?.disconnect();stripObserver=null;
   const navigation=++routeNavigation,next=location.hash||'#home';document.body.classList.remove('lights-off');
   if(!restoringRoute)routeScroll.set(previousRoute,window.scrollY);
   if(!/^#(detail|player)\//.test(previousRoute))listOrigin=previousRoute;
@@ -273,18 +280,23 @@ function showUndo(){
   toastTimer=setTimeout(()=>{$('#toast').classList.remove('visible');undoHistory=null;},10000);
 }
 function searchAll(){command.close();toast('全部片源搜索暂不可用');}
-function updateStripArrows(){document.querySelectorAll('[data-strip]').forEach(strip=>{const row=strip.parentElement;row.querySelector('[data-direction="-1"]').disabled=strip.scrollLeft<2;row.querySelector('[data-direction="1"]').disabled=strip.scrollLeft+strip.clientWidth>=strip.scrollWidth-2;});}
-let stripFrame=0;
-function scheduleStripUpdate(){if(stripFrame)return;stripFrame=requestAnimationFrame(()=>{stripFrame=0;updateStripArrows();});}
-new MutationObserver(scheduleStripUpdate).observe($('#main'),{childList:true,subtree:true});
-document.addEventListener('scroll',e=>{if(e.target.matches?.('[data-strip]'))scheduleStripUpdate();},true);
-window.addEventListener('resize',scheduleStripUpdate);
+function updateStripArrows(strip){
+ const row=strip.parentElement;
+ if(!row)return;
+ row.querySelector('[data-direction="-1"]').disabled=strip.scrollLeft<2;
+ row.querySelector('[data-direction="1"]').disabled=strip.scrollLeft+strip.clientWidth>=strip.scrollWidth-2;
+}
+function observeFilterStrips(){
+ stripObserver?.disconnect();
+ stripObserver=new ResizeObserver(entries=>{for(const {target} of entries)updateStripArrows(target);});
+ for(const strip of document.querySelectorAll('[data-strip]')){
+  stripObserver.observe(strip);
+  strip.addEventListener('scroll',event=>updateStripArrows(event.currentTarget),{passive:true});
+ }
+}
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-action]');if(!b)return;
  const a=b.dataset.action;
-
-
-
  if(a==='strip'){const strip=document.querySelector(`[data-strip="${b.dataset.key}"]`);strip.scrollBy({left:Number(b.dataset.direction)*strip.clientWidth*.75,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}
  if(a==='page'){discoverPage+=Number(b.dataset.value);render();$('.discovery-results').scrollIntoView({block:'start'});}
  if(a==='undo'&&undoHistory)restoreHistory();
@@ -293,8 +305,6 @@ document.addEventListener('click',e=>{
  if(a==='lights'){const off=document.body.classList.toggle('lights-off');b.textContent=off?'开灯':'关灯';b.setAttribute('aria-pressed',String(off));}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('lights-off');});
-
-updateStripArrows();
 
 document.querySelector('.nav-toggle').addEventListener('click',event=>{
  const collapsed=document.body.classList.toggle('nav-collapsed');

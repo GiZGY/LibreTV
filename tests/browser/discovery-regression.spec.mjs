@@ -1,6 +1,36 @@
 import {test,expect} from '@playwright/test';
+import {expectMediaFrame} from './media-assertions.mjs';
 
 const chip=(page,key,value)=>page.locator(`button[data-filter="${key}"][data-value="${value}"]`);
+test('strip arrows track their own scroll and resize; player updates do not scan the page for filters',async({page})=>{
+ await page.addInitScript(()=>{
+  const p='openstream_live_';
+  localStorage.setItem(p+'muted','true');localStorage.setItem(p+'volume','0');
+  localStorage.setItem(p+'filmRecords',JSON.stringify([{id:'film-strip',name:'播放样本',type:'电影',episodes:1,year:2025,candidatesComplete:true,
+   lines:[{key:'qa',sourceKey:'qa',name:'本地线路',episodes:[{name:'正片',url:'/media/sample.mp4'}]}]}]));
+ });
+ await page.setViewportSize({width:390,height:844});
+ await page.goto('/#discover');
+ const left=page.locator('[data-key=year][data-direction="-1"]'),right=page.locator('[data-key=year][data-direction="1"]');
+ await expect(left).toBeDisabled();await expect(right).toBeEnabled();
+ await page.locator('[data-strip=year]').evaluate(el=>el.scrollLeft=el.scrollWidth);
+ await expect(left).toBeEnabled();await expect(right).toBeDisabled();
+ await expect(page.locator('[data-key=type][data-direction="1"]')).toBeEnabled();
+ await page.setViewportSize({width:1440,height:900});
+ await expect(page.locator('[data-key=type][data-direction="1"]')).toBeDisabled();
+ await page.evaluate(()=>location.hash='player/film-strip');await expectMediaFrame(page);
+ const scans=await page.evaluate(async()=>{
+  let reads=0;
+  const select=document.querySelectorAll;
+  document.querySelectorAll=function(selector){if(selector==='[data-strip]')reads++;return select.call(this,selector);};
+  const label=document.createElement('span');document.querySelector('#watch-player').append(label);
+  try{
+   for(let i=0;i<6;i++){label.textContent=String(i);await new Promise(requestAnimationFrame);}
+   return reads;
+  }finally{delete document.querySelectorAll;label.remove();}
+ });
+ expect(scans).toBe(0);
+});
 test('discover keeps the requested filters on failure and retries them; late results cannot replace newer choices',async({page})=>{
  let first=true,release;const slow=new Promise(resolve=>{release=resolve});
  await page.route('**/api/catalog/tmdb?**',async route=>{

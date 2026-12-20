@@ -139,7 +139,12 @@ test('unpaired homepage defers extras and an old tab recovers a missing backup c
   return route.fulfill({response,body});
  });
  await page.goto('/#home');await expect(page.locator('#hero-slot')).toBeAttached();expect(extras).toEqual([]);
+ await expect(page.locator('#source-count')).toBeEmpty();
  await page.getByRole('button',{name:'偏好设置',exact:true}).click();
+ const sourceCount=await page.evaluate(()=>LiveData.sources().length);
+ expect(sourceCount).toBeGreaterThan(0);
+ await expect(page.locator('#source-count')).toHaveText(sourceCount+' 个');
+ await expect(page.locator('.settings-sources li')).toHaveCount(sourceCount);
  await expect(page.locator('[data-backup-export]')).toBeVisible();
  await expect(page.locator('[data-device-sync]')).toBeVisible();
  expect([old,loaded]).toEqual([1,1]);

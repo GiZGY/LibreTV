@@ -15,15 +15,19 @@
       localStorage.setItem(cacheKey,value);
     }catch{}
   }
-  let catalogCooldown=0;
-  try{catalogCooldown=Number(localStorage.getItem('openstream_catalog_cooldown'))||0;}catch{}
+  let catalogCooldown=0,catalogRestored=false;
+  function restoreDoubanCache(){
+    if(catalogRestored)return;
+    catalogRestored=true;
+    try{catalogCooldown=Number(localStorage.getItem('openstream_catalog_cooldown'))||0;}catch{}
+    try{
+      const now=Date.now();
+      for(const [key,value] of JSON.parse(localStorage.getItem(cacheKey)||'[]')){
+        if(value&&value.expires+catalogMaxAge>now)doubanCache.set(key,value);
+      }
+    }catch{}
+  }
   function coolDown(){catalogCooldown=Date.now()+60000;try{localStorage.setItem('openstream_catalog_cooldown',String(catalogCooldown));}catch{}}
-
-  try {
-    for(const [key,value] of JSON.parse(localStorage.getItem(cacheKey)||'[]')) {
-      if(value&&value.expires+catalogMaxAge>Date.now())doubanCache.set(key,value);
-    }
-  } catch {}
   function waitFor(promise,signal) {
     if(!signal)return promise;
     if(signal.aborted)return Promise.reject(signal.reason);
@@ -37,6 +41,7 @@
   const adult = /伦理片|伦理剧|色情|情色|成人片|里番|三级片|福利姬|AV女优|无码|有码/iu;
   const text = value => String(value || '').replace(/<[^>]*>/g, '').trim();
   const safeURL = value => {
+    if(!value)return '';
     try {
       const url = new URL(value),host=url.hostname.toLowerCase();
       if(!/^https?:$/.test(url.protocol)||url.username||url.password)return '';
@@ -152,6 +157,7 @@
       return result;
     };
     if(!douban)return request(signal?AbortSignal.any([signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000));
+    restoreDoubanCache();
     const cached=doubanCache.get(url);
     if(cached&&!refresh&&cached.expires+catalogMaxAge>Date.now()){
       catalogState.set(url,{stale:cached.expires<=Date.now(),updated:cached.updated||cached.expires});

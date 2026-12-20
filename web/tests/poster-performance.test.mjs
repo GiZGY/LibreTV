@@ -8,6 +8,27 @@ const ctx=vm.createContext({window:{},esc:value=>String(value).replaceAll('"','&
 vm.runInContext(fs.readFileSync(new URL('../../js/result-aggregator.js',import.meta.url),'utf8'),ctx);
 vm.runInContext(source,ctx);
 const render=(art,sizes)=>ctx.posterAttributes({art},sizes);
+test('grids and ribbon copies share poster work without bypassing filtering or duplicating focus',()=>{
+ let checks=0,posters=0;
+ const LiveData={allowed(f){checks++;return !f.hidden;}};
+ const context=vm.createContext({window:{OPENSTREAM_LIVE:true,LiveData},LiveData,esc:String,icon:()=>'',favorites:new Set(),
+  posterAttributes(){posters++;return 'src="cover"';}});
+ vm.runInContext(app.slice(app.indexOf('function scoreClass('),app.indexOf('let heroRibbonObserver')),context);
+ const grid=vm.runInContext('grid',context),list=Array.from({length:40},(_,id)=>({id,name:'影片'+id}));
+ const cards=grid(list);
+ assert.equal((cards.match(/<article /g)||[]).length,40);
+ assert.equal((cards.match(/src="cover"/g)||[]).length,80);
+ assert.deepEqual([checks,posters],[40,40]);
+ checks=posters=0;
+ const ribbon=context.heroMarkup(list.slice(0,8));
+ assert.deepEqual([checks,posters],[8,8]);
+ assert.equal((ribbon.match(/<article /g)||[]).length,16);
+ assert.equal((ribbon.match(/tabindex="-1"/g)||[]).length,16);
+ const hidden={id:'hidden',name:'过滤样本',hidden:true};
+ assert.match(grid([hidden]),/class="empty"/);
+ assert.doesNotMatch(context.heroMarkup([hidden]),/过滤样本/);
+ assert.equal(posters,8);
+});
 test('TMDB posters expose responsive widths with original fallback',()=>{
  const html=render('https://image.tmdb.org/t/p/w500/abc.jpg');
  assert.match(html,/src="https:\/\/image.tmdb.org\/t\/p\/w500\/abc.jpg"/);
