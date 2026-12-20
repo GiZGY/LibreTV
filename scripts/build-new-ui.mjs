@@ -31,7 +31,12 @@ async function emit(source,destination){
 }
 for(const name of ui)await emit('web/'+name,name);
 for(const name of core)await emit('js/'+(name==='content-kind.js'?'content-kind.cjs':name),'core/'+name);
-for(const dir of ['assets','libs'])await fs.cp(path.join(root,'web',dir),path.join(output,dir),{recursive:true});
+// The JPEGs in web/assets are fixtures for the standalone demo, not live covers.
+await fs.mkdir(path.join(output,'assets'));
+for(const name of ['placeholder.svg','poster-unavailable.svg']){
+ await fs.copyFile(path.join(root,'web/assets',name),path.join(output,'assets',name));
+}
+await fs.cp(path.join(root,'web/libs'),path.join(output,'libs'),{recursive:true});
 await fs.copyFile(path.join(root,'libs/hls.min.js'),path.join(output,'libs/hls.min.js'));
 await fs.writeFile(path.join(output,'title-forms.js'),await titleForms());
 ui.push('title-forms.js');
@@ -48,7 +53,7 @@ const scripts=['core/config.js','live-mode.js','human-access.js',...core.slice(1
 const groups={titles:['title-forms.js'],player:['player-tools.css',...media.map(n=>'core/'+n),'player-tools.js','player-preview.js'],sync:['device-sync.css','device-sync.js'],backup:['backup-ui.js']};
 const manifest=Object.entries(groups).map(([key,list])=>'<meta name="feature-v1-'+key+'" content="'+list.map(name=>asset.get(name)).join(' ')+'">').join('');
 let html=await fs.readFile(path.join(root,'web/index.html'),'utf8');
-html=html.replace(/<script defer src="(?:app|player-preview|playback-session)\.js"><\/script>/g,'').replace(/styles\.css\?[^" ]+/g,asset.get('styles.css'));
+html=html.replace(/<script defer src="(?:demo|app|player-preview|playback-session)\.js"><\/script>/g,'').replace(/styles\.css\?[^" ]+/g,asset.get('styles.css'));
 html=html.replace('</head>','<link rel="stylesheet" href="'+asset.get('library-tools.css')+'">'+manifest+'</head>');
 html=html.replace('</head>','<link rel="preconnect" href="https://image.tmdb.org"><link rel="preconnect" href="https://challenges.cloudflare.com">'+scripts.map(src=>'<script defer src="'+asset.get(src)+'"></script>').join('')+'</head>');
 const version=crypto.createHash('sha256').update(html).digest('hex').slice(0,16);

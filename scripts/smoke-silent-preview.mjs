@@ -20,6 +20,7 @@ try{
  assert.ok(source.includes('const instance=art;instance.video.muted=true;instance.video.defaultMuted=true;instance.video.volume=0;'));
  assert.ok(!source.includes('if(window.Hls?.isSupported())'));
  const html=await (await fetch('http://127.0.0.1:18444/')).text();
+ assert.doesNotMatch(html,/src="demo\.js"/);
  const modules=['native-ad-timelines.js','native-ad-evidence.js','native-ad-guard.js','native-ad-verifier.js','native-ad-transport.js','native-ad-session.js'];
  let previous=-1;
  for(const file of modules){

@@ -5,12 +5,15 @@ const html=await fs.readFile('public/index.html','utf8');
 assert.match(html,/live-mode\.js\?v=[a-f0-9]{16}/);
 assert.match(html,/live-ui\.js\?v=[a-f0-9]{16}/);
 assert.doesNotMatch(html,/compiled\/|js\/password\.js|tailwind/);
+assert.doesNotMatch(html,/\bdemo\.js\b/);
+assert.deepEqual((await fs.readdir('public/assets')).sort(),['placeholder.svg','poster-unavailable.svg']);
 for(const m of html.matchAll(/(?:src|href)="([^"#?]+)(?:\?[^" ]*)?"/g)){
  if(!m[1].includes('://'))await fs.access('public/'+m[1]);
 }
 const assets=[...html.matchAll(/static\/([a-f0-9]{16})\/((?:core\/)?[a-z0-9-]+\.(?:css|js))\?v=\1/g)];
 const paths=new Map(assets.map(([url,,name])=>[name,'public/'+url.split('?')[0]]));
 assert.equal(paths.size,assets.length);
+assert.doesNotMatch(await fs.readFile(paths.get('app.js'),'utf8'),/sampleShows|historyExamplesV2|\binterstellar\b/);
 const player=await fs.readFile(paths.get('player-preview.js'),'utf8');
 assert.doesNotMatch(player,/volume:0,muted:true|__qa\/native-status/);
 const mainMount=player.indexOf('async function mount(');
@@ -20,7 +23,7 @@ assert.match(player.slice(0,mainMount),/video\.dataset\.playbackProbe/);
 assert.match(player.slice(0,mainMount),/video\.muted=true;video\.defaultMuted=true;video\.volume=0/);
 assert.doesNotMatch(player.slice(mainMount),/video\.defaultMuted=true/);
 assert.match(player,/volume:previousSound\?\.volume\?\?load\(["']volume["'],(?:0)?\.8\),muted:previousSound\?\.muted\?\?load\(["']muted["'],false\),setting:true/);
-for(const name of ['.env.local','.env.turnstile.local','package.json','server','tests']){
+for(const name of ['.env.local','.env.turnstile.local','package.json','server','tests','demo.js']){
  await assert.rejects(fs.access('public/'+name));
 }
 assert.ok(html.indexOf('live-mode.js')<html.indexOf('/app.js'));

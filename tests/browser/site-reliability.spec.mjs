@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {fileURLToPath} from 'node:url';
 const item={provider:'tmdb',id:'movie:127001',type_name:'电影',title:'蝙蝠侠：骑士陨落',year:'2026',rate:'8.5'};
 async function setup(page){
  await page.route('**/api/catalog/tmdb?**',route=>{
@@ -100,6 +101,28 @@ test('genre data is requested only after intent and shared with a click',async({
  const tab=page.locator('[data-live-home-genre="悬疑"]');await tab.focus();await page.clock.fastForward(300);
  await expect.poll(()=>genres).toEqual(['悬疑']);await tab.click();
  await expect(tab).toHaveAttribute('aria-pressed','true');expect(genres).toEqual(['悬疑']);
+});
+test('standalone demo retains its own posters and history, never populates the live library',async({page})=>{
+ const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.route('**/__demo__/**',route=>{
+  const file=new URL(route.request().url()).pathname.slice('/__demo__/'.length);
+  if(!/^(?:assets\/)?[\w-]+\.(?:html|css|js|jpg|svg)$/.test(file))return route.abort();
+  return route.fulfill({path:fileURLToPath(new URL('../../web/'+file,import.meta.url))});
+ });
+ await page.goto('/__demo__/index.html#home');
+ const poster=page.locator('#home-recommendations [href="#detail/interstellar"] img:not(.poster-ambient)');
+ await expect(poster).toBeVisible();
+ await poster.evaluate(image=>image.decode());
+ await page.evaluate(()=>location.hash='discover');
+ await expect(page.locator('[data-strip=year]')).toBeVisible();
+ await page.evaluate(()=>location.hash='history');
+ await expect(page.locator('.history-item')).toHaveCount(5);
+ await page.reload();
+ await expect(page.locator('.history-item')).toHaveCount(5);
+ await page.goto('/#history');
+ await expect(page.locator('#main')).toContainText('还没有观看记录');
+ expect(await page.evaluate(()=>typeof window.OpenStreamDemo)).toBe('undefined');
+ expect(errors).toEqual([]);
 });
 test('unpaired homepage defers extras and an old tab recovers a missing backup chunk exactly once',async({page})=>{
  await setup(page);
