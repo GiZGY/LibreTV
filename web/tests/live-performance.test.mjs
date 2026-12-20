@@ -12,6 +12,21 @@ function runtime(fetch,storage=new Map()){
 }
 const ok=data=>({ok:true,status:200,json:async()=>data});
 const url='https://movie.douban.com/j/new_search_subjects?tags=电影&start=0';
+test('the legacy catalog is restored once on first use, not on startup or unrelated requests',async()=>{
+ const reads=[];
+ const storage={get(key){
+  reads.push(key);
+  if(key==='openstream_douban_data_v1')return JSON.stringify([[url,{expires:Date.now()+60000,data:{data:[{title:'旧目录'}]}}]]);
+ }};
+ let requests=0;
+ const data=runtime(async()=>{requests++;return ok({list:[]});},storage);
+ await data.proxied('https://a.example/api');
+ assert.ok(!reads.some(key=>/douban|catalog_cooldown/.test(key)));
+ for(let i=0;i<2;i++)assert.equal((await data.proxied(url)).data[0].title,'旧目录');
+ assert.equal(requests,1);
+ assert.equal(reads.filter(key=>key==='openstream_douban_data_v1').length,1);
+ assert.equal(reads.filter(key=>key==='openstream_catalog_cooldown').length,1);
+});
 test('Douban concurrent consumers share work, cancellation does not restart it, reload uses cache',async()=>{
  let calls=0,finish;const storage=new Map();
  const data=runtime(async()=>{calls++;return new Promise(resolve=>finish=()=>resolve(ok({data:[{title:'电影'}]})));},storage);

@@ -75,7 +75,7 @@ app.get('/libs/hls.min.js', (_req, res) => res.sendFile('hls.min.js',{root:path.
 app.get(['/', '/index.html'], async (_req, res) => {
   const scripts = ['core/config.js', 'live-mode.js', 'human-access.js', ...core.slice(1).map(file => 'core/' + file), 'app.js', 'local-data.js', 'library-tools.js', 'watchlist.js', 'backup-ui.js', 'film-metadata.js', 'live-data.js', 'episode-identity.js', 'playback-session.js', 'live-ui.js', 'device-sync.js', 'player-tools.js', 'player-preview.js'];
   let html = await readFile(path.join(ui, 'index.html'), 'utf8');
-  html = html.replace(/<script defer src="(?:app|player-preview|playback-session)\.js"><\/script>/g, '');
+  html = html.replace(/<script defer src="(?:demo|app|player-preview|playback-session)\.js"><\/script>/g, '');
   html=html.replace('</head>','<link rel="stylesheet" href="library-tools.css"><link rel="stylesheet" href="player-tools.css"><link rel="stylesheet" href="device-sync.css"></head>');
   res.type('html').send(html.replace('</head>', scripts.map(src => `<script defer src="${src}"></script>`).join('') + '</head>'));
 });

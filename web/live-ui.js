@@ -1,6 +1,5 @@
 (() => {
   if (!window.OPENSTREAM_LIVE) return;
-  const previewRender = render;
   const data = LiveData;
   const catalogProvider='tmdb';
   const shelfPositions=new Map();
@@ -18,7 +17,7 @@
     if(!homeGenreTasks.has(key)){
       const signal=homeRouteSignal;
       const task=data.homeShelf('电影',genre,signal)
-        .then(result=>({items:signal?.aborted?[]:result.items.map(item=>register(item,true))}))
+        .then(result=>({items:signal?.aborted?[]:registerCatalog(result.items)}))
         .finally(()=>{if(homeGenreTasks.get(key)===task)homeGenreTasks.delete(key);});
       homeGenreTasks.set(key,task);
     }
@@ -51,7 +50,7 @@
   let activePlayback = null;
   let continuePlayback = false;
   let homeFilterController = null;
-  let homeItems = [], discovered = [], discoveryHasNext = false;
+  let homeItems = [];
   const discoveryPageSize=40;
   const savedDiscovery=load('discovery',null);
   if(savedDiscovery){Object.assign(filters,savedDiscovery.filters);discoverPage=Math.max(1,Number(savedDiscovery.page)||1);}
@@ -143,7 +142,11 @@
     if(connection?.saveData||/^(slow-2g|2g)$/.test(connection?.effectiveType||''))return;
     const run=async()=>{
       const recent=history.filter(id=>historyMetadata[id]).sort((a,b)=>Date.parse(historyMetadata[b].watchedAt||0)-Date.parse(historyMetadata[a].watchedAt||0)).slice(0,6);
-      const first=films.filter(f=>favorites.has(f.id)&&data.allowed(f)).slice(0,8).map(f=>f.id);
+      const first=[];
+      if(favorites.size)for(const f of films){
+        if(favorites.has(f.id)&&data.allowed(f))first.push(f.id);
+        if(first.length===8)break;
+      }
       const jobs=new Map();for(const id of [...recent,...first]){const sizes=[];if(recent.includes(id))sizes.push('80px');if(first.includes(id))sizes.push('(max-width:700px) 44vw, 220px');jobs.set(id,sizes);}
       for(const [id,sizes]of jobs){
         if(signal.aborted||document.hidden||!['','#home'].includes(location.hash))return;
@@ -195,7 +198,15 @@
     const matches=results.filter(item=>data.text(item.vod_name)===title&&(work[2]==='-'||String(item.vod_year)===work[2])&&identity(OpenStreamResultAggregator.getResultKey(item))===id);
     if(matches.length===1)return register(matches[0],false,id);
   }
-  function register(item, douban = false, stableId = null) {
+  function registerCatalog(items,prepare){
+    const byId=items.length>1?indexFilms():null;
+    return items.map(item=>{
+      const film=register(item,true,null,byId);
+      prepare?.(film);
+      return film;
+    });
+  }
+  function register(item, douban = false, stableId = null, byId = null) {
     const name = data.text(item.vod_name || item.title);
     let id = douban ? identity((item.provider||'douban')+':' + item.id) : identity(OpenStreamResultAggregator.getResultKey?.(item) || name + '|' + item.vod_year + '|' + item.type_name);
     if(!douban&&OpenStreamResultAggregator.getVersion?.(item)){const legacyId=identity(OpenStreamResultAggregator.getLegacyResultKey(item)),legacy=films.find(f=>f.id===legacyId);if(legacy&&legacy.name===name&&OpenStreamResultAggregator.getVersion({vod_name:legacy.name})===OpenStreamResultAggregator.getVersion(item))id=legacyId;}
@@ -205,20 +216,20 @@
       if(saved)id=saved.id;
     }
     if(stableId)id=stableId;
-    const old = films.find(f => f.id === id);
+    const old=byId?byId.get(id):films.find(f=>f.id===id),cover=data.safeURL(item.cover||item.vod_pic);
     const film = Object.assign(old || {}, {
       id, name, certification:item.certification||old?.certification, ratingSource:item.rating_source||old?.ratingSource||'', catalogProvider:item.provider||old?.catalogProvider||'', catalogId:douban?String(item.id):old?.catalogId, en: item.original_title||old?.en||'',
       ...FilmMetadata.merge(item,old), scoreConflict:!!item.score_conflict, rating: String(item.rate || (old?.ratingSource==='TMDB'?old.rating:'') || (item.score_conflict?'':item.vod_douban_score) || ''),
       type: /剧|连续/.test(item.type_name)?'电视剧':/动漫/.test(item.type_name)?'动漫':/综艺/.test(item.type_name)?'综艺':'电影',
       director: data.text(item.vod_director) || old?.director || '暂无资料', cast: data.text(item.vod_actor) || old?.cast || '暂无资料',
       description: data.text(item.vod_content) || old?.description || '暂无简介', length: data.text(item.vod_remarks) || old?.length || '',
-      cover: data.safeURL(item.cover || item.vod_pic)||old?.cover,
-      art: data.safeURL(item.cover || item.vod_pic)?data.image(item.cover || item.vod_pic):old?.art||data.image(old?.cover), seasons: 1, episodes: old?.episodes || 1,
+      cover: cover||old?.cover,
+      art: cover?data.image(cover):old?.art||data.image(old?.cover), seasons: 1, episodes: old?.episodes || 1,
       candidates: item.source_lines || old?.candidates || (item.source_code?[item]:[]), douban
     });
     if(!douban)film.linkTitle=name;
     if(item.vod_sub)film.aliases=data.text(item.vod_sub).slice(0,400);
-    if (!old) films.push(film);
+    if(!old){films.push(film);byId?.set(id,film);}
     return film;
   }
   function migrateHistory() {
@@ -245,10 +256,11 @@
     document.title='OpenStream';
   }
   function showSources() {
-    const container = document.querySelector('.settings-sources ul');
-    document.querySelector('#source-count').textContent=data.sources().length+' 个';
-    container.innerHTML = data.sources().map(key=>`<li><span>${esc(API_SITES[key].name)}</span><small>自动优选</small></li>`).join('');
+    const sources=data.sources();
+    document.querySelector('#source-count').textContent=sources.length+' 个';
+    document.querySelector('.settings-sources ul').innerHTML=sources.map(key=>`<li><span>${esc(API_SITES[key].name)}</span><small>自动优选</small></li>`).join('');
   }
+  for(const button of document.querySelectorAll('[data-action="settings"]'))button.addEventListener('click',showSources);
   function recoverLegacyAvailability() {
     if(load('availabilityRecoveryV1',false))return;
     // Older clients could persist failed access as a negative search result.
@@ -295,7 +307,7 @@
       try{
         const {items:list}=await data.homeShelf('电影','全部',signal);
         if(!current())return;
-        homeItems=localRanking(list.map(item=>register(item,true)));
+        homeItems=localRanking(registerCatalog(list));
         const featured=featuredFilms(),rest=homeRecommendations();
         $('#hero-slot').innerHTML=heroMarkup(featured);
         setupHeroRibbon();
@@ -310,7 +322,7 @@
       try{
         const {items:tv}=await data.homeShelf('电视剧','全部',signal);
         if(!current())return;
-        $('#live-tv').innerHTML=grid(localRanking(tv.map(item=>{const f=register(item,true);f.type='电视剧';return f;})));
+        $('#live-tv').innerHTML=grid(localRanking(registerCatalog(tv,f=>{f.type='电视剧';})));
         restoreShelves();
       }catch(error){if(current())$('#live-tv').innerHTML=status(error.message);}
     };
@@ -352,13 +364,15 @@
   function showDiscoveryControls(){
     $('#main').innerHTML=discoveryControls();
     // Move the strip, not the viewport or keyboard focus, when restoring a saved choice.
-    for(const strip of document.querySelectorAll('[data-strip]')){
+    const strips=document.querySelectorAll('[data-strip]');
+    for(const strip of strips){
       const active=strip.querySelector('[aria-pressed="true"]');if(!active)continue;
       strip.scrollLeft=filterScroll[strip.dataset.strip]||0;
       const item=active.getBoundingClientRect(),bounds=strip.getBoundingClientRect();
       if(item.left<bounds.left)strip.scrollLeft+=item.left-bounds.left;
       else if(item.right>bounds.right)strip.scrollLeft+=item.right-bounds.right;
     }
+    observeFilterStrips(strips);
   }
   async function fetchDiscovery(signal,token) {
     if(filters.sort==='最近更新'&&!isTvFilter())filters.sort='精选';
@@ -368,7 +382,7 @@
     // An older page is useful during pagination, never as the result of different filters.
     const retained=lastDiscoveryView?.condition===condition?lastDiscoveryView:null;
     showDiscoveryControls();
-    if(retained){$('#discovery-cards').innerHTML=retained.html;$('#discovery-cards').setAttribute('aria-busy','true');$('#discovery-count').textContent='正在更新影片…';}
+    if(retained){$('#discovery-cards').innerHTML=retained.markup;$('#discovery-cards').setAttribute('aria-busy','true');$('#discovery-count').textContent='正在更新影片…';}
     document.querySelectorAll('[data-live-page]').forEach(button=>button.disabled=true);
     try{
       const result=await data.discoverTMDB({...filters,page,signal,pageSize:discoveryPageSize});
@@ -379,8 +393,12 @@
       }
       if(!result.rawCount&&page>1){const previous=discoveryLastSuccess.get(condition);discoverPage=previous&&previous<page?previous:1;await fetchDiscovery(signal,token);return;}
       if(result.rawCount)discoveryLastSuccess.set(condition,page);
-      discovered=result.items.map(item=>{const film=register(item,true);film.type=filters.type;if(!film.year&&filters.year!=='全部')film.year=filters.year;if(!film.genre&&filters.genre!=='全部'){film.genre=filters.genre;film.genres=[filters.genre];}return film;});
-      discoveryHasNext=result.hasNext;$('#discovery-cards').removeAttribute('aria-busy');document.querySelector('[data-live-page="-1"]').disabled=page===1;
+      const discovered=registerCatalog(result.items,film=>{
+        film.type=filters.type;
+        if(!film.year&&filters.year!=='全部')film.year=filters.year;
+        if(!film.genre&&filters.genre!=='全部'){film.genre=filters.genre;film.genres=[filters.genre];}
+      });
+      $('#discovery-cards').removeAttribute('aria-busy');document.querySelector('[data-live-page="-1"]').disabled=page===1;
       const markup=discovered.length?grid(discovered):status(result.rawCount?'本页影片已被内容过滤，可继续浏览下一页。':'没有找到符合条件的影片，试试其他年份或题材。',false);
       if(!retained||retained.markup!==markup){
         const host=$('#discovery-cards'),y=window.scrollY;
@@ -390,7 +408,7 @@
         if(retained&&window.scrollY!==y)window.scrollTo(0,y);
       }
       $('#discovery-count').textContent=(result.indexed?'共 '+result.total+' 部影片':'本页 '+discovered.length+' 部影片')+(result.stale?' · 已显示上次更新的内容':'');
-      lastDiscoveryView={condition,page,markup,html:$('#discovery-cards').innerHTML,count:discovered.length,hasNext:result.hasNext,totalPages:result.totalPages};
+      lastDiscoveryView={condition,page,markup,count:discovered.length,hasNext:result.hasNext,totalPages:result.totalPages};
       const end=result.totalPages;
       const pagination=document.querySelector('.pagination');
       pagination.querySelector('span').textContent=end?'第 '+page+' / '+end+' 页':'第 '+page+' 页';
@@ -403,7 +421,7 @@
       if(error.status===404&&page>1){discoverPage=1;return fetchDiscovery(signal,token);}
       const previous=retained;
       if(previous){
-        discoverPage=previous.page;discoveryHasNext=previous.hasNext;
+        discoverPage=previous.page;
         save('discovery',{filters,page:discoverPage});
         $('#discovery-cards').removeAttribute('aria-busy');
         $('#discovery-count').textContent='本页 '+previous.count+' 部影片 · 暂未加载新页，已保留当前内容';
@@ -411,7 +429,7 @@
         document.querySelector('[data-live-page="-1"]').disabled=previous.page===1;
         document.querySelector('[data-live-page="1"]').disabled=!previous.hasNext;
         toast(error.message);
-      }else{discoveryHasNext=false;$('#discovery-count').textContent='';$('#discovery-cards').innerHTML=status(error.message||'影片暂时未加载');}
+      }else{$('#discovery-count').textContent='';$('#discovery-cards').innerHTML=status(error.message||'影片暂时未加载');}
     }
   }
   async function searchFilms(query,signal,onUpdate) {
@@ -465,7 +483,11 @@
     document.querySelectorAll('[data-search-filter]').forEach(select=>select.addEventListener('change',()=>{filters[select.dataset.searchFilter]=select.value;searchConditions.set(query,{...filters});if(searchConditions.size>8)searchConditions.delete(searchConditions.keys().next().value);applyFilters();}));
     const typeSelect=document.querySelector('[data-search-filter="type"]');typeSelect.value=filters.type;
     const cacheKey=JSON.stringify([query,data.sources()]),cached=recentSearchViews.get(cacheKey);
-    if(cached&&Date.now()-cached.time<300000){rankedTitle=cached.title;addFilms(cached.ids.map(id=>films.find(f=>f.id===id)).filter(Boolean),false);$('#search-progress').textContent='“'+query+'” · '+cached.ids.length+' 部影片';return;}
+    if(cached&&Date.now()-cached.time<300000){
+      const byId=indexFilms();
+      rankedTitle=cached.title;addFilms(cached.ids.map(id=>byId.get(id)).filter(Boolean),false);
+      $('#search-progress').textContent='“'+query+'” · '+cached.ids.length+' 部影片';return;
+    }
     const resolved=await data.resolveSearchTitle(query,films,signal);
     if(signal.aborted||token!==generation)return;
     rankedTitle=resolved;
@@ -634,7 +656,7 @@
       if(film.catalogProvider==='tmdb'&&film.catalogId){
         const items=await data.relatedTMDB(film.catalogId,signal);
         const seen=new Set([film.name]);
-        related=items.map(item=>register(item,true)).filter(f=>{if(seen.has(f.name))return false;seen.add(f.name);return f.id!==film.id;}).slice(0,8);
+        related=registerCatalog(items).filter(f=>{if(seen.has(f.name))return false;seen.add(f.name);return f.id!==film.id;}).slice(0,8);
       }else related=FilmMetadata.related(film,films);
       if(token!==generation||signal.aborted||!host.isConnected)return;
       host.innerHTML=related.length?grid(related):'<p class="related-empty">暂时没有相关影片，<a href="#discover">去探索更多</a></p>';
@@ -785,8 +807,7 @@
       if(needsAccess&&!(await authorize())){metric?.error('access_required');return;}
       const accessMs=needsAccess?performance.now()-accessStarted:0;metric?.segment('render');
       if(token!==generation)return;
-      showSources();
-      if(page==='home'){activePlayback=null;window.OpenStreamLibrary?.notifyResume();$('#main').innerHTML=status('正在加载推荐…',false);try{await fetchHome(signal,token);}catch(error){if(!signal.aborted&&token===generation)$('#main').innerHTML=status(error.message);}}
+      if(page==='home'){activePlayback=null;window.OpenStreamLibrary?.notifyResume();try{await fetchHome(signal,token);}catch(error){if(!signal.aborted&&token===generation)$('#main').innerHTML=status(error.message);}}
       else if(page==='discover'){activePlayback=null;await fetchDiscovery(signal,token);}
       else if(page==='search'){activePlayback=null;await fetchSearch(decodeURIComponent(encoded),signal,token);}
       else if(page==='detail'||page==='player'){
@@ -818,27 +839,28 @@
         if(restoredEpisode)episodeState[film.id]={season:restoredEpisode.season||1,episode:Math.max(1,Math.min(film.episodes,restoredEpisode.episode||1))};
         window.OpenStreamEpisodes?.sync(film,episodeFor(film),restoredEpisode?.episodeKey||window.OpenStreamEpisodes?.legacyKey(film,restoredEpisode));
         if(restoredEpisode&&!restoredEpisode.episodeKey&&window.OpenStreamEpisodes){const key=OpenStreamEpisodes.legacyKey(film,restoredEpisode);if(key){Object.assign(restoredEpisode,{episodeKey:key,episode:episodeFor(film).episode,season:episodeFor(film).season});save('historyMetadataV2',historyMetadata);}}
-        if(page==='detail'){activePlayback=null;$('#main').innerHTML=detail(film);}
-        else{
-          const hasTarget=line=>window.OpenStreamEpisodes?OpenStreamEpisodes.indexFor(film,line,episodeFor(film))>=0:!!line?.episodes?.[['电影','纪录片'].includes(film.type)?0:episodeFor(film).episode-1];
-          if(!hasTarget(film.lines[film.lineIndex||0])||!film.manualLine&&!activePlayback){const prior=film.lines[film.lineIndex||0],cut=prior&&window.OpenStreamEpisodes?.cut(prior);
-            const available=rankedLines(film).find(({line})=>hasTarget(line)&&(!cut||OpenStreamEpisodes.cut(line)===cut));if(available)film.lineIndex=available.i;}
-          metric?.expect(window.OpenStreamEpisodes?.selection(film,episodeFor(film))?.key);
-          const nextPlayback=await playback(film,signal,metric);if(token!==generation)return;activePlayback=nextPlayback;
-          if(nextPlayback)metric?.bindMedia(nextPlayback,nextPlayback.episodeKey,()=>activePlayback===nextPlayback);else metric?.error('episode_missing');if(activePlayback)Object.assign(activePlayback,{resolveMs:performance.now()-resolveStarted,sourceMs,accessMs});window.LivePlayback?.ready(continuation);
-          if(retainedPlayer?.isConnected){
-            const fragment=document.createRange().createContextualFragment(player(film));
-            document.querySelector('.watch-side-column').replaceWith(fragment.querySelector('.watch-side-column'));
-          }else $('#main').innerHTML=player(film);
-          document.dispatchEvent(new Event('playback-ready'));
-          document.querySelector('.watch-routes').replaceWith(document.createRange().createContextualFragment(routeButtons(film)));
-          if(!activePlayback)$('#route-status').textContent='这条线路没有当前集，请选择其他线路。';
-        }
+        const hasTarget=line=>window.OpenStreamEpisodes?OpenStreamEpisodes.indexFor(film,line,episodeFor(film))>=0:!!line?.episodes?.[['电影','纪录片'].includes(film.type)?0:episodeFor(film).episode-1];
+        if(!hasTarget(film.lines[film.lineIndex||0])||!film.manualLine&&!activePlayback){const prior=film.lines[film.lineIndex||0],cut=prior&&window.OpenStreamEpisodes?.cut(prior);
+          const available=rankedLines(film).find(({line})=>hasTarget(line)&&(!cut||OpenStreamEpisodes.cut(line)===cut));if(available)film.lineIndex=available.i;}
+        metric?.expect(window.OpenStreamEpisodes?.selection(film,episodeFor(film))?.key);
+        const nextPlayback=await playback(film,signal,metric);if(token!==generation)return;activePlayback=nextPlayback;
+        if(nextPlayback)metric?.bindMedia(nextPlayback,nextPlayback.episodeKey,()=>activePlayback===nextPlayback);else metric?.error('episode_missing');if(activePlayback)Object.assign(activePlayback,{resolveMs:performance.now()-resolveStarted,sourceMs,accessMs});window.LivePlayback?.ready(continuation);
+        if(retainedPlayer?.isConnected){
+          const fragment=document.createRange().createContextualFragment(player(film));
+          document.querySelector('.watch-side-column').replaceWith(fragment.querySelector('.watch-side-column'));
+        }else $('#main').innerHTML=player(film);
+        document.dispatchEvent(new Event('playback-ready'));
+        document.querySelector('.watch-routes').replaceWith(document.createRange().createContextualFragment(routeButtons(film)));
+        if(!activePlayback)$('#route-status').textContent='这条线路没有当前集，请选择其他线路。';
         void addOtherLines(film,signal,token);
-      } else {activePlayback=null;previewRender();
-        if(page==='library')window.OpenStreamLibrary.observeUpdates(window.LiveLibrary?.checkUpdates,signal);
-        if(page==='library'||page==='history')hydrateSavedPosters(signal);
-        if(page==='about')$('#main').innerHTML='<article class="article"><div class="page-title"><h1>关于 OpenStream</h1></div><p>搜索影片、发现好故事，选择适合自己的播放线路。</p><h2>隐私</h2><p>收藏、观看历史和偏好默认保存在当前浏览器。开启设备同步后，必要的收藏与观看进度会保存到同步服务，只有已配对的设备可读取。可以随时解除配对或删除同步数据，本机记录仍会保留。搜索与播放会向相关内容来源发起请求。</p><h2>影片资料</h2><p>TMDB: This product uses the TMDB API but is not endorsed or certified by TMDB.</p><h2>内容与版权</h2><p>影片资料和播放内容由第三方来源提供，版权归各自权利方所有。</p></article>';
+      } else {
+        activePlayback=null;
+        if(page==='library'||page==='history'){
+          $('#main').innerHTML=page==='library'?OpenStreamLibrary.libraryMarkup():historyPage();
+          if(page==='library')OpenStreamLibrary.observeUpdates(window.LiveLibrary?.checkUpdates,signal);
+          hydrateSavedPosters(signal);
+        }else if(page==='about')$('#main').innerHTML='<article class="article"><div class="page-title"><h1>关于 OpenStream</h1></div><p>搜索影片、发现好故事，选择适合自己的播放线路。</p><h2>隐私</h2><p>收藏、观看历史和偏好默认保存在当前浏览器。开启设备同步后，必要的收藏与观看进度会保存到同步服务，只有已配对的设备可读取。可以随时解除配对或删除同步数据，本机记录仍会保留。搜索与播放会向相关内容来源发起请求。</p><h2>影片资料</h2><p>TMDB: This product uses the TMDB API but is not endorsed or certified by TMDB.</p><h2>内容与版权</h2><p>影片资料和播放内容由第三方来源提供，版权归各自权利方所有。</p></article>';
+        else $('#main').innerHTML=missingPage();
       }
     }catch(error){if(token===generation&&!signal.aborted){
       metric?.error(error.code==='no_result'?'source_no_result':'resolve_failed');
